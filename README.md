@@ -385,7 +385,8 @@ and a nonzero exit code. The current source also handles Docker's containerd
 image store: its image IDs can identify an index or manifest, so the installed
 config digest is resolved from the container's immutable platform manifest.
 If this historical manifest is no longer available in the registry, the check
-reports unknown.
+reports unknown. ARM64 platform metadata with an omitted optional `variant`
+field is supported as well as explicit `v8`.
 
 When **Check for updates** in the menu finds updates, it offers to install them
 immediately. Enter declines; accepting uses the existing update command with

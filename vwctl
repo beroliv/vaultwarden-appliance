@@ -504,8 +504,10 @@ running_image_config_metadata() {
 
     # This is the exact platform manifest used to CREATE the container, even
     # when the local tag has moved or the stored index has multiple platforms.
+    # Inspect falls back to strict JSON-map templates: optional variant must
+    # use index, since .variant fails when the registry omitted the key.
     metadata=$(docker inspect --format \
-        '{{with .ImageManifestDescriptor}}{{.mediaType}} {{.digest}} {{with .platform}}{{.os}}/{{.architecture}}{{if .variant}}/{{.variant}}{{end}}{{end}}{{end}}' \
+        '{{with .ImageManifestDescriptor}}{{.mediaType}} {{.digest}} {{with .platform}}{{.os}}/{{.architecture}}{{with (index . "variant")}}/{{.}}{{end}}{{end}}{{end}}' \
         "${service}" 2>/dev/null) || return 1
     read -r type digest platform <<<"${metadata}"
     case "${type}" in

@@ -451,7 +451,9 @@ using only immutable registry metadata. A missing container descriptor or an
 unavailable historical manifest results in unknown, never an assumed update.
 The running container descriptor OS, architecture and variant (or classic image
 metadata) determine the platform, rather than the CLI host or a moved local tag.
-ARM64 with no variant and ARM64/v8 are equivalent.
+ARM64 with no variant and ARM64/v8 are equivalent. Docker inspect templates
+MUST handle an absent optional JSON `variant` key using `index`, since direct
+field access fails in the CLI's strict raw-JSON template fallback.
 The selected manifest is addressed by digest for subsequent metadata requests
 so a moving tag cannot mix registry states. Changes only to another platform,
 attestations or index/manifest metadata do not indicate a changed image config.
@@ -998,8 +1000,15 @@ tags; these values are retained as offline regression fixtures.
 Current-source validation includes 26 classic-store image-update checks,
 20 containerd checks (`bash tests/update-check-containerd.sh`) and nine menu
 flow checks (`bash tests/update-check.sh` and `bash tests/menu-update-check.sh`),
-Bash syntax checks and `git diff --check`. Docker responses and update execution
-are simulated in the tests. Live registry metadata has been checked; execution
+Bash syntax checks and `git diff --check`. An additional six-case test runs
+actual Docker CLI inspect templates against a temporary local API fixture
+(`DOCKER_CLI=/path/to/docker python3 tests/inspect-templates.py`); it needs only
+Python's standard library and a Docker CLI, without a running Docker daemon.
+It reproduces the missing optional `variant` failure for Vaultwarden and checks
+ARM64 with/without v8, absent descriptors and classic-store metadata. These are
+test tools only; the appliance requires no additional runtime dependencies.
+Docker responses and update execution are simulated in the tests. Live registry
+metadata has been checked; execution
 of the corrected check on Nova remains pending. Earlier focused migration,
 Caddy and rollback checks also used simulated Docker operations. The results
 below describe previously validated appliance workflows.
