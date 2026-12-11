@@ -350,21 +350,110 @@ configured_service_image() {
     '
 }
 
-container_repo_digests() {
-    local container=$1
-    local image_id
-
-    image_id=$(docker inspect --format '{{.Image}}' "${container}" 2>/dev/null) || return 1
-    docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image_id}" 2>/dev/null |
-        awk -F@ 'NF == 2 && $2 ~ /^sha256:/ && !seen[$2]++ {print $2}'
+# Docker image IDs identify the image config, not a registry manifest/index.
+image_digest_is_valid() {
+    [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
 }
 
-remote_image_digest() {
+normalize_image_platform() {
+    case "$1" in
+        linux/arm64|linux/arm64/v8) printf 'linux/arm64\n' ;;
+        linux/amd64/v1) printf 'linux/amd64\n' ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+remote_platform_manifest_digest() {
     local image=$1
+    local platform=$2
     local output
 
+    # Default output reads manifest metadata only. Do not select the first
+    # manifest: indexes also contain other architectures and attestations.
     output=$(docker buildx imagetools inspect "${image}" 2>/dev/null) || return 1
-    awk '$1 == "Digest:" && $2 ~ /^sha256:/ {print $2; exit}' <<<"${output}"
+    awk -v wanted="${platform}" '
+        function normalize(p) {
+            if (p == "linux/arm64/v8") return "linux/arm64"
+            if (p == "linux/amd64/v1") return "linux/amd64"
+            return p
+        }
+        /^MediaType:/ {type=$2}
+        /^Digest:/ {root=$2}
+        /^  Name:/ {name=$2}
+        /^  Platform:/ && normalize($2) == wanted {
+            sub(/^.*@/, "", name)
+            if (!seen[name]++) {selected=name; count++}
+        }
+        END {
+            if (type == "application/vnd.docker.distribution.manifest.v2+json" ||
+                type == "application/vnd.oci.image.manifest.v1+json") print root
+            else if ((type == "application/vnd.docker.distribution.manifest.list.v2+json" ||
+                      type == "application/vnd.oci.image.index.v1+json") && count == 1) print selected
+            else exit 1
+        }
+    ' <<<"${output}"
+}
+
+manifest_config_digest() {
+    # Input is valid JSON from Buildx --raw. Tokenize strings and structural
+    # delimiters so formatting, key order, annotations and layer digests cannot
+    # be mistaken for the top-level config.digest. No JSON dependency is needed.
+    awk '
+        {
+            rest=$0
+            while (length(rest)) {
+                if (match(rest, /^[[:space:]]+/)) {
+                    rest=substr(rest, RLENGTH+1)
+                    continue
+                }
+                if (match(rest, /^"([^"\\]|\\.)*"/)) {
+                    token=substr(rest, 1, RLENGTH)
+                    rest=substr(rest, RLENGTH+1)
+                    if (depth == 1) config=(token == "\"config\"")
+                    if (depth == 2 && in_config) {
+                        if (digest_value) {
+                            value=substr(token, 2, length(token)-2)
+                            found++
+                            digest_value=0
+                        } else if (token == "\"digest\"") digest_value=1
+                    }
+                    continue
+                }
+                token=substr(rest, 1, 1)
+                rest=substr(rest, 2)
+                if (token == "{" || token == "[") {
+                    if (depth == 1 && config && token == "{") in_config=1
+                    depth++
+                } else if (token == "}" || token == "]") {
+                    depth--
+                    if (depth == 1) {in_config=0; digest_value=0; config=0}
+                } else if (token == ",") digest_value=0
+            }
+        }
+        END {if (found == 1 && depth == 0) print value; else exit 1}
+    '
+}
+
+remote_image_config_digest() {
+    local image=$1
+    local platform=$2
+    local manifest_digest reference raw digest remote_platform
+
+    manifest_digest=$(remote_platform_manifest_digest "${image}" "${platform}") || return 1
+    image_digest_is_valid "${manifest_digest}" || return 1
+    # Pin subsequent requests so a moving tag cannot mix two registry states.
+    reference="${image%@*}@${manifest_digest}"
+    raw=$(docker buildx imagetools inspect --raw "${reference}" 2>/dev/null) || return 1
+    digest=$(manifest_config_digest <<<"${raw}") || return 1
+    image_digest_is_valid "${digest}" || return 1
+
+    # Validate the config platform as well, including for single-manifest tags.
+    # This fetches only metadata, never filesystem layers or a local image.
+    remote_platform=$(docker buildx imagetools inspect --format \
+        '{{.Image.OS}}/{{.Image.Architecture}}{{if .Image.Variant}}/{{.Image.Variant}}{{end}}' \
+        "${reference}" 2>/dev/null) || return 1
+    [[ "$(normalize_image_platform "${remote_platform}")" == "${platform}" ]] || return 1
+    printf '%s\n' "${digest}"
 }
 
 caddy_publishes_only_https() {
@@ -779,8 +868,9 @@ check_service_update() {
     local label=$1
     local service=$2
     local image
-    local local_digests
+    local local_digest
     local remote_digest
+    local platform
 
     image=$(configured_service_image "${service}" || true)
     if [[ -z "${image}" ]]; then
@@ -789,25 +879,38 @@ check_service_update() {
         return
     fi
 
-    local_digests=$(container_repo_digests "${service}" || true)
-    if [[ -z "${local_digests}" ]]; then
+    # Inspect the image used by the container, not the possibly moved local tag.
+    local_digest=$(docker inspect --format '{{.Image}}' "${service}" 2>/dev/null) || local_digest=""
+    if ! image_digest_is_valid "${local_digest}"; then
         printf '[WARN] %s: unable to determine the running image digest (%s)\n' "${label}" "${image}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
 
-    remote_digest=$(remote_image_digest "${image}" || true)
+    # The running image is authoritative for the Docker daemon platform (also
+    # with remote daemons/emulation); uname would describe the CLI host instead.
+    platform=$(docker image inspect --format \
+        '{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}' \
+        "${local_digest}" 2>/dev/null) || platform=""
+    platform=$(normalize_image_platform "${platform}")
+    if [[ ! "${platform}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9._-]+)?$ ]]; then
+        printf '[WARN] %s: unable to determine the running image platform (%s)\n' "${label}" "${image}"
+        UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
+        return
+    fi
+
+    remote_digest=$(remote_image_config_digest "${image}" "${platform}") || remote_digest=""
     if [[ -z "${remote_digest}" ]]; then
         printf '[WARN] %s: unable to retrieve remote image metadata (%s)\n' "${label}" "${image}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
 
-    if grep -Fxq "${remote_digest}" <<<"${local_digests}"; then
+    if [[ "${remote_digest}" == "${local_digest}" ]]; then
         printf '[ OK ] %s: up to date (%s)\n' "${label}" "${image}"
     else
         printf '[UPDATE] %s: update available (%s)\n' "${label}" "${image}"
-        printf '         local:  %s\n' "$(head -n 1 <<<"${local_digests}")"
+        printf '         local:  %s\n' "${local_digest}"
         printf '         remote: %s\n' "${remote_digest}"
         UPDATE_CHECK_AVAILABLE=$((UPDATE_CHECK_AVAILABLE + 1))
     fi

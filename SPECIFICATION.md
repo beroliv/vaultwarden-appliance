@@ -437,9 +437,21 @@ command.
 
 ## 12. Updates
 
-`vwctl update check` is read-only. It compares local container repository
-digests with remote manifest metadata using Docker Buildx when available. It
-does not pull images, change containers, update Debian, or prune Docker.
+`vwctl update check` is read-only. It compares the running container image ID
+(the SHA-256 config digest) with `config.digest` from the remote platform-specific
+manifest using Docker Buildx. Repository digests, manifest digests and
+multi-architecture index digests MUST NOT be compared with config digests.
+The running image OS, architecture and variant determine the platform, rather
+than the CLI host architecture. ARM64 with no variant and ARM64/v8 are equivalent.
+The selected manifest is addressed by digest for subsequent metadata requests
+so a moving tag cannot mix registry states. Changes only to another platform,
+attestations or index/manifest metadata do not indicate a changed image config.
+
+Missing or ambiguous platform metadata, unsupported manifest formats and
+local/Docker/network/registry errors MUST produce an undetermined status and a
+nonzero exit code, never an update or up-to-date result. Missing Buildx also
+fails the check. The check does not pull images or layers, change containers,
+update Debian, or prune Docker, and requires no additional packages.
 
 `sudo vwctl update` displays:
 

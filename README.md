@@ -371,6 +371,12 @@ vwctl update check
 sudo vwctl update
 ```
 
+`vwctl update check` reads registry metadata without pulling images. It compares
+config digests for the running image's platform (including ARM64), so changes
+to other architectures or the multi-architecture index alone do not report an
+update. Missing, ambiguous, or unavailable metadata produces an unknown status
+and a nonzero exit code.
+
 `vwctl update` asks for confirmation, preserves bind-mounted data and Caddy CA
 state, and does not update Debian or prune Docker images.
 
