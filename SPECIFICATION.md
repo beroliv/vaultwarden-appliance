@@ -14,7 +14,7 @@ local removal.
 Restore is implemented for the appliance's schema-1 backup format and validated
 through a real appliance-backup restore on the Atlas reference Raspberry Pi. A
 complete disaster-recovery exercise starting from a freshly flashed SD card
-remains pending and MUST NOT be claimed as validated for release 0.1.8.
+remains pending and MUST NOT be claimed as validated for release 0.1.9.
 
 ## 2. Supported platform
 
@@ -962,7 +962,16 @@ Shell scripts MUST remain readable and Bash-specific where required. Changes to
 storage, bootstrap, or removal behavior require a targeted audit for prohibited
 destructive commands.
 
-Release 0.1.8 fixes public Caddy Root CA download at
+Release 0.1.9 corrects container image update detection: the running image ID
+is compared only with the remote config digest for the matching platform,
+including ARM64/v8 normalization. Index changes alone do not imply an update;
+metadata failures and ambiguous platforms yield an undetermined status. Checks
+fetch only metadata and require no new dependencies. The interactive update
+check offers installation when updates are available, preserving existing sudo
+handling and backup confirmation. The certificate submenu displays the public
+Root CA download URL for the configured hostname.
+
+Release 0.1.8 fixed public Caddy Root CA download at
 `https://<configured-hostname>/ca.crt` for fresh installations and installer
 reruns. Generated Caddyfiles include the certificate route. Reruns back up,
 validate and migrate only the configured Vaultwarden site when its CA route is
@@ -971,11 +980,13 @@ missing; existing handlers are not duplicated. Other hosts, including the
 Vaultwarden data and Docker configuration are preserved. Failed validation
 leaves the original untouched; failed takeover/reload restores the saved file.
 
-Release validation is limited to Bash syntax and `git diff --check`. No full
-test suite is run. Focused migration, Caddy and rollback checks were performed
-during implementation; Docker operations were simulated for those checks.
-Full appliance validation of this correction remains pending; the results below
-describe previously validated workflows.
+Release 0.1.9 validation includes 24 offline image-update checks and nine menu
+flow checks (`bash tests/update-check.sh` and `bash tests/menu-update-check.sh`),
+Bash syntax checks and `git diff --check`. Docker/registry responses and update
+execution are simulated. No live Docker or Nova deployment has been validated
+for this release. Earlier focused migration, Caddy and rollback checks also
+used simulated Docker operations. The results below describe previously
+validated appliance workflows.
 
 Real-system validation on the Atlas reference Raspberry Pi includes the public
 `curl` bootstrap, installation, complete removal, reinstallation, manual

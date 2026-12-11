@@ -4,9 +4,15 @@ A LAN-only Vaultwarden appliance for Debian and Raspberry Pi OS using Docker,
 Caddy HTTPS, optional mDNS or existing local DNS, simple `vwctl` management,
 verified local-first backups, and an appliance-format restore workflow.
 
-Version 0.1.8 fixes the public Root CA download at
-`https://<configured-hostname>/ca.crt` for both fresh installations and installer
-reruns. Existing installations receive a targeted, backed-up and validated
+Version 0.1.9 corrects container image update detection by comparing config
+digests for the running image platform, including ARM64. Registry failures
+produce an unknown status. The update-check menu now offers installation when
+updates are available, retaining the existing backup confirmation and sudo
+handling. The certificate menu also shows the Root CA browser download URL.
+
+The public Root CA download at
+`https://<configured-hostname>/ca.crt` works for both fresh installations and
+installer reruns. Existing installations receive a targeted, backed-up and validated
 migration of the Vaultwarden site, preserving other proxy hosts and custom
 settings. Existing CA handlers are not duplicated. Verify the certificate's
 SHA256 fingerprint through a trusted channel before installing it on a client.
