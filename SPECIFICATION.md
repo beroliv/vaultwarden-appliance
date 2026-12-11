@@ -437,12 +437,21 @@ command.
 
 ## 12. Updates
 
-`vwctl update check` is read-only. It compares the running container image ID
-(the SHA-256 config digest) with `config.digest` from the remote platform-specific
-manifest using Docker Buildx. Repository digests, manifest digests and
-multi-architecture index digests MUST NOT be compared with config digests.
-The running image OS, architecture and variant determine the platform, rather
-than the CLI host architecture. ARM64 with no variant and ARM64/v8 are equivalent.
+`vwctl update check` is read-only. It compares the running container image's
+config digest with `config.digest` from the remote platform-specific manifest
+using Docker Buildx. Repository digests, manifest digests and multi-architecture
+index digests MUST NOT be compared with config digests. A Docker `.Image`/`.Id`
+value MUST NOT be assumed to identify a config: the classic image store uses a
+config digest, while the containerd store can use an index or manifest digest.
+The local image descriptor identifies this distinction. When an older API omits
+it, Docker's storage backend metadata is checked; errors or unknown types fail
+the check. For containerd, `ImageManifestDescriptor` identifies the exact
+platform manifest used to create the container. Its config digest is resolved
+using only immutable registry metadata. A missing container descriptor or an
+unavailable historical manifest results in unknown, never an assumed update.
+The running container descriptor OS, architecture and variant (or classic image
+metadata) determine the platform, rather than the CLI host or a moved local tag.
+ARM64 with no variant and ARM64/v8 are equivalent.
 The selected manifest is addressed by digest for subsequent metadata requests
 so a moving tag cannot mix registry states. Changes only to another platform,
 attestations or index/manifest metadata do not indicate a changed image config.
@@ -980,13 +989,20 @@ missing; existing handlers are not duplicated. Other hosts, including the
 Vaultwarden data and Docker configuration are preserved. Failed validation
 leaves the original untouched; failed takeover/reload restores the saved file.
 
-Release 0.1.9 validation includes 24 offline image-update checks and nine menu
+A post-0.1.9 correction distinguishes classic and containerd image stores.
+Nova's Docker 29.10.2 output demonstrated that `.Image` held OCI index digests,
+causing false updates in 0.1.9. Registry metadata checks confirmed that Nova's
+installed Vaultwarden and Caddy ARM64 manifests and configs matched the current
+tags; these values are retained as offline regression fixtures.
+
+Current-source validation includes 26 classic-store image-update checks,
+20 containerd checks (`bash tests/update-check-containerd.sh`) and nine menu
 flow checks (`bash tests/update-check.sh` and `bash tests/menu-update-check.sh`),
-Bash syntax checks and `git diff --check`. Docker/registry responses and update
-execution are simulated. No live Docker or Nova deployment has been validated
-for this release. Earlier focused migration, Caddy and rollback checks also
-used simulated Docker operations. The results below describe previously
-validated appliance workflows.
+Bash syntax checks and `git diff --check`. Docker responses and update execution
+are simulated in the tests. Live registry metadata has been checked; execution
+of the corrected check on Nova remains pending. Earlier focused migration,
+Caddy and rollback checks also used simulated Docker operations. The results
+below describe previously validated appliance workflows.
 
 Real-system validation on the Atlas reference Raspberry Pi includes the public
 `curl` bootstrap, installation, complete removal, reinstallation, manual

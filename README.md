@@ -381,7 +381,12 @@ sudo vwctl update
 config digests for the running image's platform (including ARM64), so changes
 to other architectures or the multi-architecture index alone do not report an
 update. Missing, ambiguous, or unavailable metadata produces an unknown status
-and a nonzero exit code.
+and a nonzero exit code. The current source also handles Docker's containerd
+image store: its image IDs can identify an index or manifest, so the installed
+config digest is resolved from the container's immutable platform manifest.
+If this historical manifest is no longer available in the registry, the check
+reports unknown.
+
 When **Check for updates** in the menu finds updates, it offers to install them
 immediately. Enter declines; accepting uses the existing update command with
 sudo and its backup reminder and confirmation. The direct check command remains

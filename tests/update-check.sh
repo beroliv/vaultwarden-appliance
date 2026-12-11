@@ -28,6 +28,12 @@ docker() {
         'image inspect --format {{range .RepoDigests}}{{println .}}{{end}} '*)
             # Installed platform manifest; remote top-level index is different.
             echo "caddy@sha256:${A}" ;;
+        'image inspect --format {{with .Descriptor}}'*)
+            [[ "${FAIL_STAGE}" != descriptor ]] || return 1
+            ;;
+        'info --format '*)
+            [[ "${FAIL_STAGE}" != store ]] || return 1
+            ;;
         'image inspect --format '*)
             [[ "${!#}" == "${LOCAL_ID}" ]] || return 99
             [[ "${FAIL_STAGE}" != local ]] || return 1
@@ -133,7 +139,7 @@ check 'ambiguous platform manifests' '[WARN]'
 MODE=malformed
 check 'missing config digest, layer digest must not be used' '[WARN]'
 MODE=index
-for FAIL_STAGE in registry raw platform local; do
+for FAIL_STAGE in registry raw platform local descriptor store; do
     check "metadata failure: ${FAIL_STAGE}" '[WARN]'
 done
 FAIL_STAGE=''

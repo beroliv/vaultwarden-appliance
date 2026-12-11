@@ -350,7 +350,7 @@ configured_service_image() {
     '
 }
 
-# Docker image IDs identify the image config, not a registry manifest/index.
+# A sha256 prefix alone does not identify the object type (config/manifest/index).
 image_digest_is_valid() {
     [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
 }
@@ -437,12 +437,20 @@ manifest_config_digest() {
 remote_image_config_digest() {
     local image=$1
     local platform=$2
-    local manifest_digest reference raw digest remote_platform
+    local manifest_digest reference
 
     manifest_digest=$(remote_platform_manifest_digest "${image}" "${platform}") || return 1
     image_digest_is_valid "${manifest_digest}" || return 1
     # Pin subsequent requests so a moving tag cannot mix two registry states.
     reference="${image%@*}@${manifest_digest}"
+    remote_manifest_config_digest "${reference}" "${platform}"
+}
+
+remote_manifest_config_digest() {
+    local reference=$1
+    local platform=$2
+    local raw digest remote_platform
+
     raw=$(docker buildx imagetools inspect --raw "${reference}" 2>/dev/null) || return 1
     digest=$(manifest_config_digest <<<"${raw}") || return 1
     image_digest_is_valid "${digest}" || return 1
@@ -454,6 +462,63 @@ remote_image_config_digest() {
         "${reference}" 2>/dev/null) || return 1
     [[ "$(normalize_image_platform "${remote_platform}")" == "${platform}" ]] || return 1
     printf '%s\n' "${digest}"
+}
+
+running_image_config_metadata() {
+    local service=$1
+    local image=$2
+    local image_id=$3
+    local descriptor type digest platform store_type metadata
+
+    # Classic Docker IDs are config digests. With the containerd store, the
+    # same .Image/.Id fields instead identify the stored index or manifest.
+    descriptor=$(docker image inspect --format \
+        '{{with .Descriptor}}{{.mediaType}} {{.digest}}{{end}}' "${image_id}" 2>/dev/null) || return 1
+    if [[ -z "${descriptor}" ]]; then
+        # Older APIs can omit Descriptor even with the containerd store. Never
+        # infer a config digest from an absent optional API field alone.
+        store_type=$(docker info --format \
+            '{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{println (index . 1)}}{{end}}{{end}}' \
+            2>/dev/null) || return 1
+        case "${store_type}" in
+            '')
+                platform=$(docker image inspect --format \
+                    '{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}' \
+                    "${image_id}" 2>/dev/null) || return 1
+                platform=$(normalize_image_platform "${platform}")
+                printf '%s %s\n' "${image_id}" "${platform}"
+                return 0
+                ;;
+            io.containerd.snapshotter.v1) ;;
+            *) return 1 ;;
+        esac
+    else
+        read -r type digest <<<"${descriptor}"
+        [[ "${digest}" == "${image_id}" ]] || return 1
+        case "${type}" in
+            application/vnd.oci.image.index.v1+json|application/vnd.oci.image.manifest.v1+json|\
+            application/vnd.docker.distribution.manifest.list.v2+json|application/vnd.docker.distribution.manifest.v2+json) ;;
+            *) return 1 ;;
+        esac
+    fi
+
+    # This is the exact platform manifest used to CREATE the container, even
+    # when the local tag has moved or the stored index has multiple platforms.
+    metadata=$(docker inspect --format \
+        '{{with .ImageManifestDescriptor}}{{.mediaType}} {{.digest}} {{with .platform}}{{.os}}/{{.architecture}}{{if .variant}}/{{.variant}}{{end}}{{end}}{{end}}' \
+        "${service}" 2>/dev/null) || return 1
+    read -r type digest platform <<<"${metadata}"
+    case "${type}" in
+        application/vnd.oci.image.manifest.v1+json|application/vnd.docker.distribution.manifest.v2+json) ;;
+        *) return 1 ;;
+    esac
+    image_digest_is_valid "${digest}" || return 1
+    platform=$(normalize_image_platform "${platform}")
+    [[ "${platform}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9._-]+)?$ ]] || return 1
+    # Resolve the installed manifest config by immutable digest. A registry
+    # failure (including a deleted historical manifest) means unknown.
+    digest=$(remote_manifest_config_digest "${image%@*}@${digest}" "${platform}") || return 1
+    printf '%s %s\n' "${digest}" "${platform}"
 }
 
 caddy_publishes_only_https() {
@@ -871,6 +936,7 @@ check_service_update() {
     local local_digest
     local remote_digest
     local platform
+    local metadata
 
     image=$(configured_service_image "${service}" || true)
     if [[ -z "${image}" ]]; then
@@ -887,12 +953,13 @@ check_service_update() {
         return
     fi
 
-    # The running image is authoritative for the Docker daemon platform (also
-    # with remote daemons/emulation); uname would describe the CLI host instead.
-    platform=$(docker image inspect --format \
-        '{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}' \
-        "${local_digest}" 2>/dev/null) || platform=""
-    platform=$(normalize_image_platform "${platform}")
+    metadata=$(running_image_config_metadata "${service}" "${image}" "${local_digest}") || metadata=""
+    if [[ -z "${metadata}" ]]; then
+        printf '[WARN] %s: unable to determine the running image config digest/platform (%s)\n' "${label}" "${image}"
+        UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
+        return
+    fi
+    read -r local_digest platform <<<"${metadata}"
     if [[ ! "${platform}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9._-]+)?$ ]]; then
         printf '[WARN] %s: unable to determine the running image platform (%s)\n' "${label}" "${image}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
@@ -910,8 +977,8 @@ check_service_update() {
         printf '[ OK ] %s: up to date (%s)\n' "${label}" "${image}"
     else
         printf '[UPDATE] %s: update available (%s)\n' "${label}" "${image}"
-        printf '         local:  %s\n' "${local_digest}"
-        printf '         remote: %s\n' "${remote_digest}"
+        printf '         local config:  %s\n' "${local_digest}"
+        printf '         remote config: %s\n' "${remote_digest}"
         UPDATE_CHECK_AVAILABLE=$((UPDATE_CHECK_AVAILABLE + 1))
     fi
 }
