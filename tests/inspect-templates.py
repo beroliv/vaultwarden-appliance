@@ -22,8 +22,6 @@ block = source.split('running_image_config_metadata() {', 1)[1].split('\ncaddy_p
 templates = re.findall(r"'({{[^\n]+}})'", block)
 assert len(templates) == 4, 'Expected descriptor/store/platform/container templates'
 descriptor_template, _, platform_template, container_template = templates
-cleanup_block = source.split('cleanup_container_candidate() {', 1)[1].split('\ncleanup_image_candidate()', 1)[0]
-cleanup_template, = re.findall(r"'({{[^\n]+}})'", cleanup_block)
 DIGEST = 'sha256:' + 'a' * 64
 MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
 INDEX = 'application/vnd.oci.image.index.v1+json'
@@ -35,14 +33,7 @@ fixtures = {
     'missing': {},
     'image': {'Id': DIGEST, 'Descriptor': {'digest': DIGEST, 'mediaType': INDEX}},
     'classic': {'Id': DIGEST, 'Os': 'linux', 'Architecture': 'arm64'},
-    'cleanup-old': {'Name': '/old_vaultwarden', 'State': {'Status': 'exited'},
-                    'Config': {'Image': 'vaultwarden/server:latest', 'Labels': {
-                        'com.docker.compose.project.working_dir': '/opt/vaultwarden',
-                        'com.docker.compose.service': 'vaultwarden'}},
-                    'Mounts': [{'Type': 'bind', 'Source': '/opt/vaultwarden/data/vaultwarden',
-                                'Destination': '/data'}]},
-    'cleanup-foreign': {'Name': '/other', 'State': {'Status': 'exited'},
-                        'Config': {'Image': 'nginx:latest', 'Labels': None}, 'Mounts': []},
+
 }
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -81,10 +72,7 @@ with tempfile.TemporaryDirectory(prefix='vwctl-inspect-') as directory:
             ('containerd image descriptor', 'image', 'image', descriptor_template, f'{INDEX} {DIGEST}'),
             ('classic image without descriptor', 'image', 'classic', descriptor_template, ''),
             ('classic image without variant', 'image', 'classic', platform_template, 'linux/arm64'),
-            ('cleanup: Compose labels and bind mounts', 'container', 'cleanup-old', cleanup_template,
-             '/old_vaultwarden\nexited\n/opt/vaultwarden\nvaultwarden\nvaultwarden/server:latest\nbind|/opt/vaultwarden/data/vaultwarden|/data'),
-            ('cleanup: unrelated container without labels', 'container', 'cleanup-foreign', cleanup_template,
-             '/other\nexited\n\n\nnginx:latest'),
+
         ]
         failed = False
         for name, kind, fixture, template, expected in cases:

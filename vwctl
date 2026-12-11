@@ -131,8 +131,8 @@ Commands:
   stop               Stop appliance services without removing them or their data
   update             Pull and apply appliance container image updates
   update check       Check remote image metadata without applying updates
-  cleanup            Preview and remove safe obsolete appliance Docker resources
-  cleanup check      Preview Docker cleanup without removing resources
+  cleanup            Preview and prune unused Docker images, keeping all containers
+  cleanup check      Show Docker inventory without removing images
   restart            Safely recreate the appliance containers
   version            Show appliance and component versions
   signup             Show, enable, or disable account registration
@@ -1083,163 +1083,16 @@ command_update() {
     info "Appliance containers updated and verified."
 }
 
-cleanup_repository_service() {
-    local repository=${1%@*}
-    repository=${repository%:*}
-    case "${repository}" in
-        vaultwarden/server|docker.io/vaultwarden/server|index.docker.io/vaultwarden/server)
-            printf 'vaultwarden\n' ;;
-        caddy|library/caddy|docker.io/library/caddy|index.docker.io/library/caddy)
-            printf 'caddy\n' ;;
-        *) return 1 ;;
-    esac
-}
-
-cleanup_container_candidate() {
-    local id=$1
-    local output name state directory service image_service actual_mounts expected_mounts changes
-    local -a fields
-
-    output=$(docker container inspect --format \
-        '{{.Name}}{{println}}{{.State.Status}}{{println}}{{index .Config.Labels "com.docker.compose.project.working_dir"}}{{println}}{{index .Config.Labels "com.docker.compose.service"}}{{println}}{{.Config.Image}}{{println}}{{range .Mounts}}{{.Type}}|{{.Source}}|{{.Destination}}{{println}}{{end}}' \
-        "${id}" 2>/dev/null) || return 2
-    mapfile -t fields <<<"${output}"
-    (( ${#fields[@]} >= 5 )) || return 2
-    name=${fields[0]}
-    state=${fields[1]}
-    directory=${fields[2]}
-    service=${fields[3]}
-    # The fixed service containers remain restartable after vwctl stop.
-    [[ "${name}" != /vaultwarden && "${name}" != /caddy ]] || return 1
-    [[ "${name}" =~ ^/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 1
-    [[ "${state}" == exited || "${state}" == dead ]] || return 1
-    [[ "${directory}" == "${INSTALL_DIR}" ]] || return 1
-    image_service=$(cleanup_repository_service "${fields[4]}") || return 1
-    [[ "${image_service}" == "${service}" ]] || return 1
-    case "${service}" in
-        vaultwarden)
-            expected_mounts="bind|${INSTALL_DIR}/data/vaultwarden|/data" ;;
-        caddy)
-            expected_mounts=$(printf '%s\n' \
-                "bind|${INSTALL_DIR}/Caddyfile|/etc/caddy/Caddyfile" \
-                "bind|${INSTALL_DIR}/data/caddy/data|/data" \
-                "bind|${INSTALL_DIR}/data/caddy/config|/config" | LC_ALL=C sort) ;;
-        *) return 1 ;;
-    esac
-    actual_mounts=$(printf '%s\n' "${fields[@]:5}" | LC_ALL=C sort) || return 2
-    [[ "${actual_mounts}" == "${expected_mounts}" ]] || return 1
-    # Stopped does not imply disposable: keep any container with added/changed
-    # files in its writable layer rather than guessing whether they matter.
-    changes=$(docker container diff "${id}" 2>/dev/null) || return 2
-    [[ -z "${changes}" ]] || return 1
-    CLEANUP_CANDIDATE_DESCRIPTION="${name#/} (${state})"
-}
-
-cleanup_image_candidate() {
-    local id=$1
-    local allow_planned_containers=${2:-false}
-    local protected refs ref references container planned allowed
-    local has_repository_digest=false
-
-    for protected in "${CLEANUP_PROTECTED_IMAGES[@]}"; do
-        [[ "${id}" != "${protected}" ]] || return 1
-    done
-    refs=$(docker image inspect --format \
-        '{{range .RepoTags}}{{println .}}{{end}}{{range .RepoDigests}}{{println .}}{{end}}' \
-        "${id}" 2>/dev/null) || return 2
-    [[ -n "${refs}" ]] || return 1
-    while IFS= read -r ref; do
-        [[ -n "${ref}" ]] || continue
-        cleanup_repository_service "${ref}" >/dev/null || return 1
-        if [[ "${ref}" == *@* ]]; then
-            image_digest_is_valid "${ref##*@}" || return 1
-            has_repository_digest=true
-        fi
-    done <<<"${refs}"
-    # A local tag alone does not prove registry provenance; it could name a
-    # unique locally built image. Keep it unless a repository digest exists.
-    [[ "${has_repository_digest}" == true ]] || return 1
-
-    # Docker's ancestor filter also covers child manifests and dependent images.
-    # Include ALL containers: an image used by a stopped service is still needed.
-    references=$(docker container ls --all --quiet --no-trunc --filter "ancestor=${id}" 2>/dev/null) || return 2
-    while IFS= read -r container; do
-        [[ -n "${container}" ]] || continue
-        [[ "${container}" =~ ^[0-9a-f]{64}$ ]] || return 2
-        allowed=false
-        if [[ "${allow_planned_containers}" == true ]]; then
-            for planned in "${CLEANUP_CONTAINER_IDS[@]}"; do
-                if [[ "${container}" == "${planned}" ]]; then allowed=true; break; fi
-            done
-        fi
-        [[ "${allowed}" == true ]] || return 1
-    done <<<"${references}"
-    CLEANUP_CANDIDATE_DESCRIPTION=${refs//$'\n'/, }
-}
-
-cleanup_protect_configured_images() {
-    local service image id
-    CLEANUP_PROTECTED_IMAGES=()
-    # Preserve configured cached images even if their containers are missing or
-    # a freshly pulled tag has not yet been applied to the running containers.
-    for service in vaultwarden caddy; do
-        image=$(configured_service_image "${service}") || die "Unable to determine the configured ${service} image."
-        [[ -n "${image}" ]] || die "Unable to determine the configured ${service} image."
-        id=$(docker image inspect --format '{{.Id}}' "${image}" 2>/dev/null) || \
-            die "Unable to protect the configured ${service} image; cleanup aborted."
-        image_digest_is_valid "${id}" || die "Invalid configured ${service} image ID; cleanup aborted."
-        CLEANUP_PROTECTED_IMAGES+=("${id}")
-    done
-}
-
 cleanup_confirm() {
     local answer=""
     [[ -r /dev/tty ]] || return 2
-    read -r -p 'Remove these resources? [y/N] ' answer </dev/tty || return 2
+    read -r -p 'Remove unused Docker images? [y/N] ' answer </dev/tty || return 2
     [[ "${answer}" == y || "${answer}" == Y ]]
-}
-
-cleanup_collect_candidates() {
-    local id containers images result
-    CLEANUP_CONTAINER_IDS=()
-    CLEANUP_CONTAINER_DESCRIPTIONS=()
-    CLEANUP_IMAGE_IDS=()
-    CLEANUP_IMAGE_DESCRIPTIONS=()
-    CLEANUP_PROTECTED_IMAGES=()
-
-    cleanup_protect_configured_images
-
-    containers=$(docker container ls --all --quiet --no-trunc 2>/dev/null) || die "Unable to list Docker containers."
-    while IFS= read -r id; do
-        [[ -n "${id}" ]] || continue
-        [[ "${id}" =~ ^[0-9a-f]{64}$ ]] || die "Invalid Docker container ID; cleanup aborted."
-        if cleanup_container_candidate "${id}"; then
-            CLEANUP_CONTAINER_IDS+=("${id}")
-            CLEANUP_CONTAINER_DESCRIPTIONS+=("${CLEANUP_CANDIDATE_DESCRIPTION}")
-        else
-            result=$?
-            (( result == 1 )) || die "Unable to inspect container ${id}; cleanup aborted."
-        fi
-    done <<<"${containers}"
-
-    images=$(docker image ls --all --quiet --no-trunc 2>/dev/null | sort -u) || die "Unable to list Docker images."
-    while IFS= read -r id; do
-        [[ -n "${id}" ]] || continue
-        image_digest_is_valid "${id}" || die "Invalid Docker image ID; cleanup aborted."
-        if cleanup_image_candidate "${id}" true; then
-            CLEANUP_IMAGE_IDS+=("${id}")
-            CLEANUP_IMAGE_DESCRIPTIONS+=("${CLEANUP_CANDIDATE_DESCRIPTION}")
-        else
-            result=$?
-            (( result == 1 )) || die "Unable to inspect image ${id}; cleanup aborted."
-        fi
-    done <<<"${images}"
 }
 
 command_cleanup() {
     local mode=${1:-apply}
-    local index id result
-    local removed_containers=0 removed_images=0 skipped=0
+    local result
 
     case "${mode}" in
         apply) require_root cleanup; require_operation_lock ;;
@@ -1248,26 +1101,15 @@ command_cleanup() {
     esac
     require_appliance
     require_docker
-    cleanup_collect_candidates
 
-    printf 'Docker cleanup: appliance resources only\n\n'
-    printf 'Keep current containers, configured images, volumes, bind-mounted data,\n'
-    printf 'networks, build cache and unrelated Docker resources.\n'
-    printf 'Remove only the listed obsolete containers and unused appliance images.\n'
-    printf 'Removed containers lose their logs and writable container layer.\n\n'
-    for index in "${!CLEANUP_CONTAINER_IDS[@]}"; do
-        printf 'Container: %s  %s\n' "${CLEANUP_CONTAINER_IDS[index]}" "${CLEANUP_CONTAINER_DESCRIPTIONS[index]}"
-    done
-    for index in "${!CLEANUP_IMAGE_IDS[@]}"; do
-        printf 'Image:     %s  %s\n' "${CLEANUP_IMAGE_IDS[index]}" "${CLEANUP_IMAGE_DESCRIPTIONS[index]}"
-    done
-    printf '\nCandidates: %d container(s), %d image(s).\n' \
-        "${#CLEANUP_CONTAINER_IDS[@]}" "${#CLEANUP_IMAGE_IDS[@]}"
-    if (( ${#CLEANUP_CONTAINER_IDS[@]} + ${#CLEANUP_IMAGE_IDS[@]} == 0 )); then
-        info "Nothing safe to clean up."
-        return 0
-    fi
+    printf 'Docker cleanup: unused images only\n\n'
+    printf 'All containers (including stopped containers), their images, volumes,\n'
+    printf 'networks, build cache and bind-mounted data are kept.\n'
+    printf 'Images without any container reference may be removed, even when tagged.\n\n'
+    printf 'Docker inventory (also lists resources that will be kept):\n'
+    docker system df --verbose || die "Unable to show Docker inventory; cleanup aborted."
     [[ "${mode}" != check ]] || return 0
+
     if cleanup_confirm; then
         :
     else
@@ -1276,34 +1118,10 @@ command_cleanup() {
         info "Cleanup cancelled."
         return 0
     fi
-
-    for id in "${CLEANUP_CONTAINER_IDS[@]}"; do
-        if cleanup_container_candidate "${id}"; then
-            # No --force and no --volumes: Docker refuses running containers.
-            docker container rm "${id}" || die "Unable to remove container ${id}; cleanup stopped."
-            removed_containers=$((removed_containers + 1))
-        else
-            result=$?
-            (( result == 1 )) || die "Unable to recheck container ${id}; cleanup stopped."
-            printf '[SKIP] Container %s is no longer eligible.\n' "${id}"
-            skipped=$((skipped + 1))
-        fi
-    done
-    for id in "${CLEANUP_IMAGE_IDS[@]}"; do
-        cleanup_protect_configured_images
-        if cleanup_image_candidate "${id}"; then
-            # Preserve parents and let Docker reject any new reference/conflict.
-            docker image rm --no-prune "${id}" || die "Unable to remove image ${id}; cleanup stopped."
-            removed_images=$((removed_images + 1))
-        else
-            result=$?
-            (( result == 1 )) || die "Unable to recheck image ${id}; cleanup stopped."
-            printf '[SKIP] Image %s is no longer eligible.\n' "${id}"
-            skipped=$((skipped + 1))
-        fi
-    done
-    printf '\nCleanup complete: %d container(s), %d image(s) removed; %d skipped.\n' \
-        "${removed_containers}" "${removed_images}" "${skipped}"
+    # Docker protects images referenced by any running OR stopped container.
+    # --force only suppresses Docker's second confirmation, not this protection.
+    docker image prune --all --force || die "Docker image cleanup failed."
+    info "Docker image cleanup complete."
 }
 
 command_restart() {
@@ -2229,7 +2047,7 @@ interactive_menu() {
         printf '13) Signup settings\n'
         printf '14) Certificate\n'
         printf '15) Version\n'
-        printf '16) Clean up Docker\n'
+        printf '16) Clean up Docker images\n'
         printf '0) Exit\n\n'
         menu_read_selection || return 0
         case "${MENU_SELECTION}" in

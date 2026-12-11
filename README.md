@@ -403,30 +403,23 @@ state, and does not update Debian or prune Docker images.
 
 ## Docker cleanup
 
-Menu item **16) Clean up Docker** previews obsolete appliance containers and
-unused Vaultwarden/Caddy images, then asks for confirmation before removal.
-The equivalent commands are:
+Menu item **16) Clean up Docker images** shows Docker's detailed inventory,
+then asks for confirmation before running `docker image prune --all`. The
+inventory includes retained resources too; it is not an exact deletion preview.
+Docker lists deleted images and reclaimed space after cleanup. The equivalent
+commands are:
 
 ```bash
 vwctl cleanup check
 sudo vwctl cleanup
 ```
 
-Only exited/dead containers with the appliance's Compose working-directory and
-service labels, official service image references, and exactly the expected
-bind mounts qualify. Containers with added or changed files in their writable
-layer are kept. The current `vaultwarden` and `caddy` containers are always
-kept, including when stopped. Removing obsolete containers also removes their
-logs and writable layers; their bind-mounted appliance data remains.
-
-Images must have a recorded digest in an official Vaultwarden/Caddy repository
-and be unreferenced by any remaining container. A local tag alone is insufficient
-because it could name a unique local build. Configured cached images are kept,
-including newly pulled images awaiting deployment. Images without repository
-metadata, images with foreign tags/references, volumes, networks, build cache,
-backups and unrelated Docker resources are preserved. This is a targeted
-appliance cleanup, not a system-wide Docker prune. Candidates are rechecked
-before deletion; a Docker/inspection error stops cleanup.
+Only images unreferenced by any container are removed, including tagged images
+and unused images from other projects. All containers remain, including stopped
+Prusa services, and their referenced images are protected by Docker. Volumes,
+networks, build cache, bind-mounted data and backups remain untouched. Images
+that were pulled but have no container yet may be removed and need pulling
+again. Cleanup is manual and never runs automatically after updates.
 
 ## Certificates
 
