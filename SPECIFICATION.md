@@ -496,6 +496,42 @@ operating-system packages, or remove images.
 Source/bootstrap updates and container updates MUST remain separate and MUST
 never invoke each other automatically.
 
+### Manual Docker cleanup
+
+Menu item 16 delegates to `sudo vwctl cleanup` through the existing privilege
+handling. `vwctl cleanup check` is read-only and previews the same candidates.
+Applying cleanup MUST require root, the appliance operation lock, a concrete
+candidate list and affirmative `y`/`Y` confirmation from the terminal. Empty
+candidate lists return without prompting. Cleanup MUST NOT run automatically
+after an update or installer rerun.
+
+Eligible containers MUST be exited/dead, have the exact appliance Compose
+working-directory and service labels, use an official image repository for that
+service, and have exactly the expected bind mounts. `docker container diff` MUST report no writable-layer changes;
+otherwise the container is retained. Named `vaultwarden` and
+`caddy` containers MUST always be preserved, even when stopped. Anonymous/named
+volumes, additional/unrecognized mounts, other Compose projects and unrecognized
+service images exclude a container. Container removal discards its logs and
+writable layer, which MUST be stated in the preview; bind-mounted data remains.
+
+Eligible images MUST have at least one valid SHA-256 repository digest and
+all tags/digests MUST belong to the official Vaultwarden/Caddy repositories.
+A local tag alone is insufficient provenance. There MUST be no remaining container
+references. During preview, references from containers in the removal plan may
+be discounted; before image removal there MUST be no container references.
+Configured cached image IDs MUST be protected and refreshed before each image
+removal. Untagged images without repository provenance and foreign references
+MUST be preserved. Current and stopped containers, including unrelated services,
+protect the images they reference.
+
+Every candidate MUST be rechecked immediately before removal. Newly ineligible
+resources are skipped; inspection/deletion errors stop cleanup with a nonzero
+status. Deletion MUST target explicit full IDs using `docker container rm`
+without force/volume deletion and `docker image rm --no-prune` without force.
+Broad prune operations, volume/network/build-cache deletion and filesystem
+cleanup are prohibited. Partial progress is possible if Docker fails midway;
+the command MUST NOT claim that failed deletion completed successfully.
+
 ## 13. Certificates
 
 Caddy's persistent internal public root certificate is exported to:
@@ -969,11 +1005,18 @@ Docker/systemd resources, unknown installation paths, and concurrent mutation
 MUST fail closed. A failure MUST NOT broaden deletion or storage-selection
 scope.
 
-The appliance MUST NOT use broad Docker prune operations, automatically remove
-images, uninstall shared packages during removal, or change unrelated users,
+The appliance MUST NOT use broad Docker prune operations or automatically
+remove images. Explicitly confirmed, ID-scoped manual cleanup is defined in
+section 12. It MUST NOT uninstall shared packages during removal or change unrelated users,
 groups, services, network configuration, or storage.
 
 ## 20. Release readiness
+
+Manual Docker cleanup has 14 offline scenarios (`bash tests/cleanup.sh`) covering
+preview/cancel, scoped deletion, stopped service/data protection, new references,
+changed configured tags, errors and menu delegation. Cleanup metadata templates
+are also checked with a real Docker CLI against API fixtures. Destructive Docker
+operations are simulated; live appliance cleanup remains unvalidated.
 
 Shell scripts MUST remain readable and Bash-specific where required. Changes to
 storage, bootstrap, or removal behavior require a targeted audit for prohibited
@@ -1006,7 +1049,7 @@ tags; these values are retained as offline regression fixtures.
 Current-source validation includes 26 classic-store image-update checks,
 20 containerd checks (`bash tests/update-check-containerd.sh`) and nine menu
 flow checks (`bash tests/update-check.sh` and `bash tests/menu-update-check.sh`),
-Bash syntax checks and `git diff --check`. An additional six-case test runs
+Bash syntax checks and `git diff --check`. An additional eight-case test runs
 actual Docker CLI inspect templates against a temporary local API fixture
 (`DOCKER_CLI=/path/to/docker python3 tests/inspect-templates.py`); it needs only
 Python's standard library and a Docker CLI, without a running Docker daemon.
