@@ -453,6 +453,13 @@ nonzero exit code, never an update or up-to-date result. Missing Buildx also
 fails the check. The check does not pull images or layers, change containers,
 update Debian, or prune Docker, and requires no additional packages.
 
+After a successful interactive menu check with available updates, the menu
+MUST offer installation in the same context. Enter or any answer other than
+`y`/`Y` returns to the menu without changes. Acceptance invokes the existing
+privileged `update` command, retaining sudo handling and its backup reminder and
+confirmation. Failed/undetermined checks and up-to-date results MUST NOT offer
+installation. The direct `vwctl update check` command remains read-only.
+
 `sudo vwctl update` displays:
 
 ```text

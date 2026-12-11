@@ -1779,6 +1779,37 @@ menu_run_root_command() {
     menu_pause
 }
 
+menu_update_check() {
+    local result=0
+    local answer=""
+
+    # Keep the check and its counters in the same menu command context.
+    UPDATE_CHECK_AVAILABLE=0
+    UPDATE_CHECK_UNDETERMINED=0
+    if command_update_check; then
+        :
+    else
+        result=$?
+        printf '\nCommand exited with status %d.\n' "${result}" >&2
+        menu_pause
+        return
+    fi
+    if (( UPDATE_CHECK_AVAILABLE == 0 )); then
+        menu_pause
+        return
+    fi
+
+    printf '\nInstall available updates now? [y/N] '
+    if ! IFS= read -r answer; then
+        printf '\n'
+        return 2
+    fi
+    case "${answer}" in
+        y|Y) menu_run_root_command update ;;
+        *) return 0 ;;
+    esac
+}
+
 menu_usb() {
     while true; do
         printf '\nUSB backup media\n\n'
@@ -1888,7 +1919,7 @@ interactive_menu() {
             4) menu_run_root_command backup check || return 0 ;;
             5) menu_run_root_command restore || return 0 ;;
             6) menu_usb || return 0 ;;
-            7) menu_run_command command_update_check || return 0 ;;
+            7) ( menu_update_check ) || return 0 ;;
             8) menu_run_root_command update || return 0 ;;
             9) menu_run_root_command start || return 0 ;;
             10) menu_run_root_command stop || return 0 ;;

@@ -376,6 +376,10 @@ config digests for the running image's platform (including ARM64), so changes
 to other architectures or the multi-architecture index alone do not report an
 update. Missing, ambiguous, or unavailable metadata produces an unknown status
 and a nonzero exit code.
+When **Check for updates** in the menu finds updates, it offers to install them
+immediately. Enter declines; accepting uses the existing update command with
+sudo and its backup reminder and confirmation. The direct check command remains
+read-only.
 
 `vwctl update` asks for confirmation, preserves bind-mounted data and Caddy CA
 state, and does not update Debian or prune Docker images.
