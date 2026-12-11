@@ -38,6 +38,7 @@ docker() {
             [[ "${!#}" == "${LOCAL_ID}" ]] || return 99
             [[ "${FAIL_STAGE}" != local ]] || return 1
             echo "${LOCAL_PLATFORM}" ;;
+        'exec caddy caddy version') echo 'v2.11.9 h1:example' ;;
         'buildx version') [[ "${BUILDX_AVAILABLE}" == true ]] ;;
         'buildx imagetools inspect --raw '*)
             [[ "${FAIL_STAGE}" != raw ]] || { echo '{"config":'; return 1; }
@@ -89,6 +90,7 @@ check() {
     esac
     ! grep -Eq 'pull|compose up|docker run' "${LOG}"
     if [[ "${expected}" != '[WARN]' ]]; then
+        [[ "${output}" == *') Ver. 2.11.9'* ]]
         # All follow-up reads must use the selected manifest, never the tag.
         local selected=${A}
         if [[ "${MODE}" != single && "${LOCAL_PLATFORM}" == linux/amd64 ]]; then selected=${B}; fi

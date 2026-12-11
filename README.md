@@ -388,6 +388,11 @@ If this historical manifest is no longer available in the registry, the check
 reports unknown. ARM64 platform metadata with an omitted optional `variant`
 field is supported as well as explicit `v8`.
 
+Update-check status lines include the installed application version as
+`Ver. <version>`. This is read from the running container's version command;
+if unavailable (for example, the container is stopped), it shows `Ver. unknown`
+without changing the digest-based update result.
+
 When **Check for updates** in the menu finds updates, it offers to install them
 immediately. Enter declines; accepting uses the existing update command with
 sudo and its backup reminder and confirmation. The direct check command remains

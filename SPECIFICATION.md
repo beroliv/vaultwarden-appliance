@@ -464,6 +464,12 @@ nonzero exit code, never an update or up-to-date result. Missing Buildx also
 fails the check. The check does not pull images or layers, change containers,
 update Debian, or prune Docker, and requires no additional packages.
 
+Per-image update-check status lines MUST append the installed application
+version as `Ver. <version>`, read through the container's existing version
+command. This is display-only: a missing/stopped container or failed/unrecognized
+version command yields `Ver. unknown` and MUST NOT affect the digest comparison
+or its status. No image download or remote version lookup is needed.
+
 After a successful interactive menu check with available updates, the menu
 MUST offer installation in the same context. Enter or any answer other than
 `y`/`Y` returns to the menu without changes. Acceptance invokes the existing

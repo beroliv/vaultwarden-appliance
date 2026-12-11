@@ -931,6 +931,26 @@ command_version() {
     printf '%-23s %s\n' 'Docker Compose:' "${compose_version}"
 }
 
+installed_service_version() {
+    local service=$1
+    local output version
+
+    # Query the installed binary, not a moving image tag or a remote release.
+    case "${service}" in
+        vaultwarden)
+            output=$(docker exec "${service}" /vaultwarden --version 2>/dev/null) || return 1
+            version=$(awk '$1 == "Vaultwarden" && NF >= 2 {print $2; exit}' <<<"${output}")
+            ;;
+        caddy)
+            output=$(docker exec "${service}" caddy version 2>/dev/null) || return 1
+            version=$(awk 'NF {sub(/^v/, "", $1); print $1; exit}' <<<"${output}")
+            ;;
+        *) return 1 ;;
+    esac
+    [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?$ ]] || return 1
+    printf '%s\n' "${version}"
+}
+
 check_service_update() {
     local label=$1
     local service=$2
@@ -939,6 +959,7 @@ check_service_update() {
     local remote_digest
     local platform
     local metadata
+    local version
 
     image=$(configured_service_image "${service}" || true)
     if [[ -z "${image}" ]]; then
@@ -947,38 +968,40 @@ check_service_update() {
         return
     fi
 
+    version=$(installed_service_version "${service}") || version="unknown"
+
     # Inspect the image used by the container, not the possibly moved local tag.
     local_digest=$(docker inspect --format '{{.Image}}' "${service}" 2>/dev/null) || local_digest=""
     if ! image_digest_is_valid "${local_digest}"; then
-        printf '[WARN] %s: unable to determine the running image digest (%s)\n' "${label}" "${image}"
+        printf '[WARN] %s: unable to determine the running image digest (%s) Ver. %s\n' "${label}" "${image}" "${version}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
 
     metadata=$(running_image_config_metadata "${service}" "${image}" "${local_digest}") || metadata=""
     if [[ -z "${metadata}" ]]; then
-        printf '[WARN] %s: unable to determine the running image config digest/platform (%s)\n' "${label}" "${image}"
+        printf '[WARN] %s: unable to determine the running image config digest/platform (%s) Ver. %s\n' "${label}" "${image}" "${version}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
     read -r local_digest platform <<<"${metadata}"
     if [[ ! "${platform}" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9._-]+)?$ ]]; then
-        printf '[WARN] %s: unable to determine the running image platform (%s)\n' "${label}" "${image}"
+        printf '[WARN] %s: unable to determine the running image platform (%s) Ver. %s\n' "${label}" "${image}" "${version}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
 
     remote_digest=$(remote_image_config_digest "${image}" "${platform}") || remote_digest=""
     if [[ -z "${remote_digest}" ]]; then
-        printf '[WARN] %s: unable to retrieve remote image metadata (%s)\n' "${label}" "${image}"
+        printf '[WARN] %s: unable to retrieve remote image metadata (%s) Ver. %s\n' "${label}" "${image}" "${version}"
         UPDATE_CHECK_UNDETERMINED=$((UPDATE_CHECK_UNDETERMINED + 1))
         return
     fi
 
     if [[ "${remote_digest}" == "${local_digest}" ]]; then
-        printf '[ OK ] %s: up to date (%s)\n' "${label}" "${image}"
+        printf '[ OK ] %s: up to date (%s) Ver. %s\n' "${label}" "${image}" "${version}"
     else
-        printf '[UPDATE] %s: update available (%s)\n' "${label}" "${image}"
+        printf '[UPDATE] %s: update available (%s) Ver. %s\n' "${label}" "${image}" "${version}"
         printf '         local config:  %s\n' "${local_digest}"
         printf '         remote config: %s\n' "${remote_digest}"
         UPDATE_CHECK_AVAILABLE=$((UPDATE_CHECK_AVAILABLE + 1))
