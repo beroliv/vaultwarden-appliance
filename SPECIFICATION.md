@@ -14,7 +14,7 @@ local removal.
 Restore is implemented for the appliance's schema-1 backup format and validated
 through a real appliance-backup restore on the Atlas reference Raspberry Pi. A
 complete disaster-recovery exercise starting from a freshly flashed SD card
-remains pending and MUST NOT be claimed as validated for release 0.1.9.
+remains pending and MUST NOT be claimed as validated for release 1.0.0.
 
 ## 2. Supported platform
 
@@ -1002,20 +1002,26 @@ configuration, or storage.
 Manual Docker image cleanup has offline checks (`bash tests/cleanup.sh`)
 covering inventory/cancel, native image-only prune, preservation of stopped
 containers, errors and menu/CLI delegation. Destructive Docker operations are
-simulated; live appliance cleanup remains unvalidated.
+simulated in these tests. User-supplied Nova output confirms a successful native
+image cleanup run that reclaimed 2.137 GB. No independent post-cleanup service
+health verification was recorded.
 
 Shell scripts MUST remain readable and Bash-specific where required. Changes to
 storage, bootstrap, or removal behavior require a targeted audit for prohibited
 destructive commands.
 
-Release 0.1.9 corrects container image update detection: the running image ID
-is compared only with the remote config digest for the matching platform,
-including ARM64/v8 normalization. Index changes alone do not imply an update;
-metadata failures and ambiguous platforms yield an undetermined status. Checks
-fetch only metadata and require no new dependencies. The interactive update
-check offers installation when updates are available, preserving existing sudo
-handling and backup confirmation. The certificate submenu displays the public
-Root CA download URL for the configured hostname.
+Release 1.0.0 adds manual image-only Docker cleanup as menu item 16, with a
+full inventory, confirmation and native `docker image prune --all` output.
+All containers, including stopped Prusa services, remain, and their referenced
+images are protected by Docker. Volumes, networks, build cache and bind-mounted
+data remain. Cleanup never runs automatically.
+
+Update detection compares config digests for the running platform, with explicit
+handling of Docker's containerd image store and omitted ARM64 variants. Missing
+or ambiguous registry metadata yields an undetermined status. Status lines show
+the installed Vaultwarden/Caddy versions. Checks fetch only metadata and require
+no new runtime dependencies; installation offers retain the existing sudo
+handling and backup confirmation.
 
 Release 0.1.8 fixed public Caddy Root CA download at
 `https://<configured-hostname>/ca.crt` for fresh installations and installer
@@ -1026,25 +1032,28 @@ missing; existing handlers are not duplicated. Other hosts, including the
 Vaultwarden data and Docker configuration are preserved. Failed validation
 leaves the original untouched; failed takeover/reload restores the saved file.
 
-A post-0.1.9 correction distinguishes classic and containerd image stores.
+Release 1.0.0 distinguishes classic and containerd image stores.
 Nova's Docker 29.10.2 output demonstrated that `.Image` held OCI index digests,
 causing false updates in 0.1.9. Registry metadata checks confirmed that Nova's
 installed Vaultwarden and Caddy ARM64 manifests and configs matched the current
 tags; these values are retained as offline regression fixtures.
 
-Current-source validation includes 26 classic-store image-update checks,
-20 containerd checks (`bash tests/update-check-containerd.sh`) and nine menu
-flow checks (`bash tests/update-check.sh` and `bash tests/menu-update-check.sh`),
-Bash syntax checks and `git diff --check`. An additional six-case test runs
+Release validation includes 26 classic-store image-update checks,
+20 containerd checks (`bash tests/update-check-containerd.sh`), nine menu-flow
+checks (`bash tests/menu-update-check.sh`) and nine cleanup checks
+(`bash tests/cleanup.sh`), plus Bash syntax checks and `git diff --check`.
+The classic-store checks run with `bash tests/update-check.sh`.
+An additional six-case test runs
 actual Docker CLI inspect templates against a temporary local API fixture
 (`DOCKER_CLI=/path/to/docker python3 tests/inspect-templates.py`); it needs only
 Python's standard library and a Docker CLI, without a running Docker daemon.
 It reproduces the missing optional `variant` failure for Vaultwarden and checks
 ARM64 with/without v8, absent descriptors and classic-store metadata. These are
 test tools only; the appliance requires no additional runtime dependencies.
-Docker responses and update execution are simulated in the tests. Live registry
-metadata has been checked; execution
-of the corrected check on Nova remains pending. Earlier focused migration,
+These 70 checks use simulated Docker responses/operations or real CLI templates
+against API fixtures. Live registry metadata has also been checked. User-supplied
+Nova output confirms correct up-to-date results with installed Vaultwarden
+1.37.5 and Caddy 2.11.9 version display. Earlier focused migration,
 Caddy and rollback checks also used simulated Docker operations. The results
 below describe previously validated appliance workflows.
 
