@@ -27,13 +27,22 @@ printf 'PASS: live metadata parser detects presence, absence, read-only, unreada
 PROBE_STATUS=0
 timeout() { echo "$*" >"${TEST_DIR}/probe"; (( PROBE_STATUS == 0 )) || return "${PROBE_STATUS}"; echo '/dev/sdb1 ABCD-1234 0 exfat VWBACKUP'; }
 [[ $(usb_status_live_presence ABCD-1234) == detected ]]
-grep -Fxq -- '--kill-after=1 2 lsblk --list --paths --noheadings --raw --output NAME,UUID,RO,FSTYPE,LABEL' "${TEST_DIR}/probe"
+grep -Fxq -- '--kill-after=1 2 lsblk --paths --noheadings --raw --output NAME,UUID,RO,FSTYPE,LABEL' "${TEST_DIR}/probe"
 PROBE_STATUS=124
 [[ $(usb_status_live_presence ABCD-1234) == unknown ]]
 PROBE_STATUS=1
 [[ $(usb_status_live_presence ABCD-1234) == unknown ]]
 unset -f timeout
 printf 'PASS: metadata query is bounded; timeout/command errors never pretend absence or health\n'
+
+# Exercise the real CLI too: mocks cannot detect incompatible lsblk options.
+# This UUID is deliberately outside the inventory; no device contents are read.
+REAL_INVENTORY=$(command timeout --kill-after=1 2 lsblk --paths --noheadings --raw \
+    --output NAME,UUID,RO,FSTYPE,LABEL)
+ABSENT_UUID=00000000-0000-0000-0000-000000000000
+while [[ "$REAL_INVENTORY" == *"$ABSENT_UUID"* ]]; do ABSENT_UUID="${ABSENT_UUID}0"; done
+[[ $(usb_status_live_presence "$ABSENT_UUID") == missing ]]
+printf 'PASS: real lsblk accepts the production options and an absent UUID is missing\n'
 
 LIVE=detected
 usb_status_live_presence() { echo "${LIVE}"; }

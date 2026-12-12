@@ -242,7 +242,7 @@ usb_status_presence_from_inventory() {
 
 usb_status_live_presence() {
     local uuid=$1 inventory
-    if ! inventory=$(timeout --kill-after=1 2 lsblk --list --paths --noheadings --raw \
+    if ! inventory=$(timeout --kill-after=1 2 lsblk --paths --noheadings --raw \
         --output NAME,UUID,RO,FSTYPE,LABEL 2>/dev/null); then
         printf 'unknown\n'
         return
