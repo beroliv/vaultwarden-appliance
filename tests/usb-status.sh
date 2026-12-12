@@ -24,9 +24,9 @@ usb_status_write "${BACKUP}" ABCD-1234 error checksum
 [[ $(usb_status_read "${BACKUP}") == *'|error|checksum|1800000100|1800000000|'* ]]
 usb_status_write "${BOOT}" ABCD-1234 detected none
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
-grep -q 'USB-Stick beim Boot: ERKANNT' "${TEST_DIR}/output"
-grep -q 'FEHLER - Pruefsumme' "${TEST_DIR}/output"
-grep -q 'Letztes erfolgreiches USB-Backup:' "${TEST_DIR}/output"
+grep -q 'USB stick at boot: DETECTED' "${TEST_DIR}/output"
+grep -q 'USB BACKUP FAILED - checksum' "${TEST_DIR}/output"
+grep -q 'Last successful USB backup:' "${TEST_DIR}/output"
 printf 'PASS: boot detection preserves previous backup error and last successful backup\n'
 NOW=1800000200
 usb_status_write "${BACKUP}" ABCD-1234 ok none
@@ -35,22 +35,22 @@ printf 'PASS: only verified backup success resets error and advances last succes
 usb_status_write "${BACKUP}" OTHER-1234 missing missing
 [[ $(usb_status_read "${BACKUP}") == *'|missing|missing|1800000200|0|'* ]]
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
-grep -q 'Letztes USB-Backup: UNGEPRUEFT' "${TEST_DIR}/output"
+grep -q 'Last USB backup attempt: NOT VERIFIED' "${TEST_DIR}/output"
 printf 'PASS: another UUID cannot inherit an earlier medium success\n'
 BOOT_ID=22222222-2222-2222-2222-222222222222
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
-grep -q 'kein gueltiger Status fuer diesen Boot' "${TEST_DIR}/output"
+grep -q 'no valid record for this boot' "${TEST_DIR}/output"
 printf 'PASS: stale boot record cannot show detected on a subsequent boot\n'
 NOW=1799999999
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
-grep -q 'Letztes USB-Backup: UNGEPRUEFT' "${TEST_DIR}/output"
+grep -q 'Last USB backup attempt: NOT VERIFIED' "${TEST_DIR}/output"
 NOW=1800000200
 printf 'PASS: future timestamps fail closed\n'
 # No state content is ever executed.
 printf '$(touch %s/pwned)\n' "${TEST_DIR}" >"${BACKUP}"
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
 [[ ! -e "${TEST_DIR}/pwned" ]]
-grep -q 'Letztes USB-Backup: UNGEPRUEFT' "${TEST_DIR}/output"
+grep -q 'Last USB backup attempt: NOT VERIFIED' "${TEST_DIR}/output"
 printf 'PASS: corrupt/untrusted state is not sourced and is displayed as unchecked\n'
 ln -s "${CONFIG}" "${TEST_DIR}/symlink"
 if usb_status_write "${TEST_DIR}/symlink" ABCD-1234 ok none; then exit 1; fi
@@ -106,5 +106,5 @@ usb_status_write "${BACKUP}" ABCD-1234 ok none
 storage_collect_topology() { echo 'UNEXPECTED PROBE' >&2; exit 88; }
 lsblk() { exit 88; }; mount() { exit 88; }; fsck() { exit 88; }; dd() { exit 88; }
 usb_status_render "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/output"
-grep -q 'Letztes USB-Backup: OK' "${TEST_DIR}/output"
+grep -q 'Last USB backup attempt: OK' "${TEST_DIR}/output"
 printf 'PASS: MOTD rendering performs no USB probes, mounts, writes or repair\n'

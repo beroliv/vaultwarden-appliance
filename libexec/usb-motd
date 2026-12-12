@@ -1,18 +1,18 @@
 #!/bin/sh
 # Vaultwarden Appliance USB MOTD
-# Display cached system-disk records only. Never probe or mount USB at login.
+# Display USB presence metadata plus cached backup history. Never mount or write USB.
 # A compatible infra generator renders the same block before Docker;
 # avoid printing it a second time here.
 INFRA_MOTD=/etc/update-motd.d/10-infra-status
 if [ -f "$INFRA_MOTD" ] && [ ! -L "$INFRA_MOTD" ] && [ -x "$INFRA_MOTD" ] &&
    grep -Fq '# infra: vaultwarden-usb-column-v1' "$INFRA_MOTD"; then
-    if /usr/local/libexec/vaultwarden-appliance-usb-status compact >/dev/null 2>&1; then
+    if /usr/local/libexec/vaultwarden-appliance-usb-status show >/dev/null 2>&1; then
         exit 0
     fi
     if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = dumb ]; then
-        printf 'USB-Backup\n  Status nicht verfuegbar\n'
+        printf 'USB Backup\n  STATUS UNAVAILABLE\n'
     else
-        printf '\033[1;31mUSB-Backup\033[0m\n  Status nicht verfuegbar\n'
+        printf '\033[1;31mUSB Backup\033[0m\n  STATUS UNAVAILABLE\n'
     fi
     exit 0
 fi

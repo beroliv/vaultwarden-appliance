@@ -738,7 +738,7 @@ Administrators may independently replicate `/opt/vaultwarden/backups` with
 Syncthing, rsync, NAS tools, or other secure systems. Those tools and targets are
 not configured by the appliance.
 
-### 16.4 Cached USB status in MOTD
+### 16.4 USB status in MOTD
 
 The appliance MUST record USB presence/write protection at boot and the result
 of existing USB replication during manual/scheduled backups. No periodic probe,
@@ -762,7 +762,10 @@ a newly successful record or jeopardize the verified local backup.
 Records are independent root-owned 0644 files under `/opt/vaultwarden`:
 `.usb-boot-status` and `.usb-backup-status`. They contain a fixed marker followed
 by validated UUID, state, reason, checked/success epoch timestamps and boot ID.
-They MUST be atomically replaced, never sourced/evaluated, and reject symlink,
+The boot record's success field retains its most recent positive detection;
+the backup record's success field means only a fully verified USB backup. Old
+seven-line records remain readable, including detected boot records with zero
+success. They MUST be atomically replaced, never sourced/evaluated, and reject symlink,
 non-regular or group/world-writable paths. Backup last-success time is retained
 only for the same configured UUID. Boot updates MUST NOT overwrite backup errors
 or backup last-success time. Invalid/future/mismatched data is displayed as
@@ -770,13 +773,27 @@ unchecked. A previous-boot presence record MUST NOT be reported as current.
 Cache records are operational state and MUST NOT change the schema-1 archive.
 
 The managed `/etc/update-motd.d/60-vaultwarden-usb` entry invokes the helper's
-compact cached display mode: four lines (red title, boot observation, last
-backup result, last success). Success is green, detected/unchecked states yellow
-and errors red. `NO_COLOR` and `TERM=dumb` allow plain text. Short timestamps use
-day/month and time; full timestamped status remains available in `show` mode.
-Login MUST NOT enumerate, mount, read from, or write to USB. A later unplug or
-failure cannot be detected without a subsequent boot/backup observation;
-historical OK MUST NOT be described as a lifetime/continuous-health guarantee.
+compact English display: four lines (`USB Backup`, `Status`, `Last seen`,
+`Last backup`). A live metadata query of NAME/UUID/RO/FSTYPE/LABEL through `lsblk`
+checks the configured UUID at each MOTD display. The query has a two-second
+timeout with a one-second kill grace. It MUST NOT mount/unmount media, repair
+filesystems, perform test writes or scan all flash blocks. Missing media is red
+`USB STICK NOT FOUND`; read-only/unreadable/duplicate UUIDs are red as well.
+Query failure/timeout yields red `USB STATUS UNKNOWN`, never assumed absence or
+health. Detection alone is yellow. Reconnection MUST NOT clear an earlier failed
+USB backup; a successful later USB backup is required. Verified last-backup time
+is green. `Last backup` means only a fully successful USB copy. `Last seen` uses
+a current uniquely identified device, or a saved positive boot/backup timestamp
+explicitly labeled `(saved)` when no current detection is possible. Rendering
+MUST NOT rewrite history or cache its own observations.
+
+`NO_COLOR` and `TERM=dumb` allow plain text. Compact timestamps use day/month and
+time; the detailed English `show` mode remains cached-only with full timestamps.
+The integrated duplicate-suppression self-check uses `show`, not a second live
+metadata query. Cached healthy data MUST NOT override missing/unreadable/uncertain
+current detection. Metadata-only presence is not proof of complete flash health
+or remaining lifetime; existing backup verification remains the data-integrity
+check. No periodic timer, mail or account integration is introduced.
 
 The existing `beroliv/infra` generator renders this block directly before its
 Docker section, after Services. The normal appliance installer/rerun MUST handle
@@ -1072,7 +1089,7 @@ configuration, or storage.
 
 USB MOTD implementation checks cover cached-state validation, independent boot
 and backup history, missing/read-only/unsafe media, backup failures and signals,
-no USB accesses in display mode, fresh install/rerun/refused foreign files and
+bounded read-only detection without mounts/writes, fresh install/rerun/refused foreign files and
 owned-file removal (`tests/usb-status.sh`, `tests/usb-backup-status.sh`, and
 `tests/usb-status-lifecycle.sh`). Hardware/systemd/PAM operations use fixtures;
 actual boot/login/USB fault validation on Nova remains pending. The installer

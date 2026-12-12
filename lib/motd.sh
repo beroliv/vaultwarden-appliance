@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Vaultwarden Appliance MOTD integration
 
+# Keep the v1 fragment byte-identical for safe migration/removal. Its historical
+# cached-only comment is retained; current live/cache policy belongs to the helper.
 usb_motd_legacy_block() {
     cat <<'MOTD'
 # ---------- USB backup ----------

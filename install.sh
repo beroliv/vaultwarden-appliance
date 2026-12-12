@@ -1908,7 +1908,7 @@ install_usb_status() {
             return 1
         fi
     fi
-    ok "MOTD reads cached USB boot/backup status; no mail or periodic USB probes."
+    ok "MOTD shows read-only USB detection and backup history; no mail or periodic polling."
 }
 
 install_appliance_version() {

@@ -16,29 +16,77 @@ BOOT=${TEST_DIR}/boot
 BACKUP=${TEST_DIR}/backup
 storage_backup_state_content ABCD-1234 >"${CONFIG}"
 chmod 0644 "${CONFIG}"
+
+# Parse device metadata without mounting or accessing device contents.
+[[ $(usb_status_presence_from_inventory ABCD-1234 '/dev/sdb1 ABCD-1234 0 exfat VWBACKUP') == detected ]]
+[[ $(usb_status_presence_from_inventory ABCD-1234 '/dev/sdc1 OTHER-UUID 0 exfat VWBACKUP') == missing ]]
+[[ $(usb_status_presence_from_inventory ABCD-1234 '/dev/sdb1 ABCD-1234 1 exfat VWBACKUP') == read_only ]]
+[[ $(usb_status_presence_from_inventory ABCD-1234 '/dev/sdb1 ABCD-1234 0 ext4 VWBACKUP') == unreadable ]]
+[[ $(usb_status_presence_from_inventory ABCD-1234 $'/dev/sdb1 ABCD-1234 0 exfat VWBACKUP\n/dev/sdc1 ABCD-1234 0 exfat VWBACKUP') == ambiguous ]]
+printf 'PASS: live metadata parser detects presence, absence, read-only, unreadable and duplicate UUIDs\n'
+PROBE_STATUS=0
+timeout() { echo "$*" >"${TEST_DIR}/probe"; (( PROBE_STATUS == 0 )) || return "${PROBE_STATUS}"; echo '/dev/sdb1 ABCD-1234 0 exfat VWBACKUP'; }
+[[ $(usb_status_live_presence ABCD-1234) == detected ]]
+grep -Fxq -- '--kill-after=1 2 lsblk --list --paths --noheadings --raw --output NAME,UUID,RO,FSTYPE,LABEL' "${TEST_DIR}/probe"
+PROBE_STATUS=124
+[[ $(usb_status_live_presence ABCD-1234) == unknown ]]
+PROBE_STATUS=1
+[[ $(usb_status_live_presence ABCD-1234) == unknown ]]
+unset -f timeout
+printf 'PASS: metadata query is bounded; timeout/command errors never pretend absence or health\n'
+
+LIVE=detected
+usb_status_live_presence() { echo "${LIVE}"; }
 usb_status_write "${BOOT}" ABCD-1234 detected none
 usb_status_write "${BACKUP}" ABCD-1234 ok none
+SUCCESS_TIME=${NOW}
 TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
 [[ $(wc -l <"${TEST_DIR}/colored") == 4 ]]
-grep -Fq $'\033[1;31mUSB-Backup\033[0m' "${TEST_DIR}/colored"
-grep -Fq $'\033[32mOK\033[0m' "${TEST_DIR}/colored"
-grep -Fq $'\033[33merkannt\033[0m' "${TEST_DIR}/colored"
-printf 'PASS: compact block has four lines, red title, green OK and yellow detection\n'
+grep -Fq $'\033[1;31mUSB Backup\033[0m' "${TEST_DIR}/colored"
+grep -Fq $'\033[33mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
+grep -q 'Last backup:' "${TEST_DIR}/colored"
+printf 'PASS: English compact block has four lines and distinguishes detection from backup success\n'
 NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
 ! grep -Fq $'\033' "${TEST_DIR}/plain"
-awk 'length($0)>48 {exit 1}' "${TEST_DIR}/plain"
-printf 'PASS: plain display is compact and contains no ANSI escapes\n'
-usb_status_write "${BACKUP}" ABCD-1234 error checksum
+awk 'length($0)>54 {exit 1}' "${TEST_DIR}/plain"
+printf 'PASS: plain English display remains compact without ANSI escapes\n'
+NOW=1800000100
+usb_status_write "${BOOT}" ABCD-1234 detected none
+SEEN_TIME=${NOW}
+NOW=1800000160
+usb_status_write "${BACKUP}" ABCD-1234 missing missing
+LIVE=missing
 TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
-grep -Fq $'\033[1;31mPruefsummenfehler' "${TEST_DIR}/colored"
-grep -q 'Erfolg:' "${TEST_DIR}/colored"
-printf 'PASS: failure is red and keeps a separate last-success row\n'
-BOOT_ID=22222222-2222-2222-2222-222222222222
+grep -Fq $'\033[1;31mUSB STICK NOT FOUND\033[0m' "${TEST_DIR}/colored"
+grep -Fq "$(date -d "@${SEEN_TIME}" '+%d.%m. %H:%M') (saved)" "${TEST_DIR}/colored"
+grep -Fq "$(date -d "@${SUCCESS_TIME}" '+%d.%m. %H:%M')" "${TEST_DIR}/colored"
+printf 'PASS: Nova regression: older detection cannot mask missing stick; saved history remains\n'
+# A subsequent boot without the stick retains the previous positive observation.
+NOW=1800000200
+usb_status_write "${BOOT}" ABCD-1234 missing missing
+[[ $(usb_status_read "${BOOT}") == *"|${SEEN_TIME}|"* ]]
 NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
-grep -q 'Stick:  ungeprueft' "${TEST_DIR}/plain"
-grep -q 'Backup: Pruefsummenfehler' "${TEST_DIR}/plain"
-printf 'PASS: compact rendering retains boot freshness and backup-error semantics\n'
-# Rewrite fixed installation paths in the wrapper only for this filesystem fixture.
+grep -q 'USB STICK NOT FOUND' "${TEST_DIR}/plain"
+printf 'PASS: last-seen boot history survives an absent-stick boot\n'
+LIVE=detected
+TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
+grep -Fq $'\033[1;31mUSB BACKUP FAILED' "${TEST_DIR}/colored"
+printf 'PASS: reconnection alone cannot clear an earlier USB backup failure\n'
+for LIVE in read_only unreadable ambiguous unknown; do
+    TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
+    grep -Fq $'\033[1;31mUSB ' "${TEST_DIR}/colored"
+    ! grep -q 'USB STICK DETECTED' "${TEST_DIR}/colored"
+done
+printf 'PASS: failed/uncertain live checks are visibly red, without reporting detected\n'
+# Display queries must never mount/write USB or change cached history.
+sha256sum "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/before"
+mount() { exit 88; }; fsck() { exit 88; }; dd() { exit 88; }; usb_status_write() { exit 88; }
+NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
+sha256sum "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/after"
+cmp -s "${TEST_DIR}/before" "${TEST_DIR}/after"
+printf 'PASS: live MOTD does not mount, repair, write media or alter cached history\n'
+
+# Rewrite installation paths in the wrapper only for this filesystem fixture.
 python3 - "${ROOT}/libexec/usb-motd" "${TEST_DIR}" <<'PY'
 from pathlib import Path
 import sys
@@ -53,16 +101,13 @@ PY
 printf '#!/bin/sh\n# infra: vaultwarden-usb-column-v1\n' >"${TEST_DIR}/infra"
 chmod 0755 "${TEST_DIR}/infra"
 [[ -z $(sh "${TEST_DIR}/wrapper") ]]
-printf 'PASS: standalone uses compact mode; integrated infra suppresses duplicate output\n'
+printf 'PASS: integrated MOTD suppresses duplicate output with cached-only self-check\n'
 chmod 0644 "${TEST_DIR}/infra"
 [[ $(sh "${TEST_DIR}/wrapper") == helper:compact ]]
-printf 'PASS: non-executable infra script cannot hide the standalone status\n'
+printf 'PASS: non-executable infra cannot suppress standalone display\n'
 chmod 0755 "${TEST_DIR}/infra"
 printf '#!/bin/sh\nexit 1\n' >"${TEST_DIR}/helper"
 NO_COLOR=1 sh "${TEST_DIR}/wrapper" >"${TEST_DIR}/fallback"
 ! grep -Fq $'\033' "${TEST_DIR}/fallback"
-grep -q 'Status nicht verfuegbar' "${TEST_DIR}/fallback"
-printf 'PASS: failed integrated renderer leaves a visible unavailable-status warning\n'
-storage_collect_topology() { exit 88; }; lsblk() { exit 88; }; mount() { exit 88; }
-NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
-printf 'PASS: compact login display does not probe or mount USB\n'
+grep -q 'STATUS UNAVAILABLE' "${TEST_DIR}/fallback"
+printf 'PASS: failed integrated helper shows an English unavailable-status warning\n'

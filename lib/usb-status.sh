@@ -64,10 +64,14 @@ usb_status_write() (
     # Preserve last success only for the same medium; boot has its own file.
     if previous=$(usb_status_read "${path}"); then
         IFS='|' read -r previous_uuid previous_state previous_reason previous_time success previous_boot <<<"${previous}"
-        [[ "${previous_uuid}" == "${uuid}" ]] || success=0
+        if [[ "${previous_uuid}" != "${uuid}" ]]; then
+            success=0
+        elif [[ "$previous_state" == detected ]] && (( previous_time > success )); then
+            success=$previous_time
+        fi
     fi
     (( success <= now )) || success=0
-    [[ "${state}" != ok ]] || success=${now}
+    [[ "${state}" != ok && "${state}" != detected ]] || success=${now}
     umask 077
     temporary=$(mktemp "${directory}/.usb-status.XXXXXXXX") || return 1
     trap 'rm -f -- "${temporary}"' EXIT
@@ -144,49 +148,49 @@ usb_status_probe_boot() {
 
 usb_status_text() {
     case "$1" in
-        detected) printf 'ERKANNT (keine Schreibpruefung)' ;;
+        detected) printf 'DETECTED (no write test)' ;;
         ok) printf 'OK' ;;
-        read_only) printf 'FEHLER - schreibgeschuetzt' ;;
-        missing) printf 'NICHT ERKANNT / nicht eingesteckt' ;;
-        unreadable) printf 'UNLESBAR' ;;
-        not_configured) printf 'NICHT KONFIGURIERT' ;;
-        checking) printf 'UNGEPRUEFT - Backup nicht abgeschlossen' ;;
-        unchecked) printf 'UNGEPRUEFT' ;;
+        read_only) printf 'USB STICK READ-ONLY' ;;
+        missing) printf 'USB STICK NOT FOUND' ;;
+        unreadable) printf 'USB STICK UNREADABLE' ;;
+        not_configured) printf 'NOT CONFIGURED' ;;
+        checking) printf 'NOT VERIFIED - backup incomplete' ;;
+        unchecked) printf 'NOT VERIFIED' ;;
         error)
             case "${2:-none}" in
-                space) printf 'FEHLER - Speicherplatz reicht nicht' ;;
-                checksum) printf 'FEHLER - Pruefsumme stimmt nicht' ;;
-                unmount) printf 'FEHLER - Synchronisieren/Aushaengen fehlgeschlagen' ;;
-                interrupted) printf 'FEHLER - Backup unterbrochen' ;;
-                local_backup) printf 'UNGEPRUEFT - lokales Backup fehlgeschlagen' ;;
-                invalid_config) printf 'FEHLER - Konfiguration ungueltig' ;;
-                topology) printf 'FEHLER - Medium nicht eindeutig/sicher erkennbar' ;;
-                copy) printf 'FEHLER - Schreiben/Kopieren fehlgeschlagen' ;;
-                retention) printf 'FEHLER - USB-Backup-Aufbewahrung fehlgeschlagen' ;;
-                *) printf 'FEHLER' ;;
+                space) printf 'USB BACKUP FAILED - insufficient space' ;;
+                checksum) printf 'USB BACKUP FAILED - checksum mismatch' ;;
+                unmount) printf 'USB BACKUP FAILED - sync/unmount failed' ;;
+                interrupted) printf 'USB BACKUP FAILED - interrupted' ;;
+                local_backup) printf 'NOT VERIFIED - local backup failed' ;;
+                invalid_config) printf 'USB CONFIGURATION ERROR' ;;
+                topology) printf 'USB DEVICE IDENTIFICATION FAILED' ;;
+                copy) printf 'USB BACKUP FAILED - copy failed' ;;
+                retention) printf 'USB BACKUP FAILED - retention failed' ;;
+                *) printf 'USB BACKUP FAILED' ;;
             esac ;;
     esac
 }
 
 usb_status_time() {
-    if [[ "$1" == 0 ]]; then printf 'noch keines'; else date -d "@$1" '+%d.%m.%Y %H:%M %Z'; fi
+    if [[ "$1" == 0 ]]; then printf 'none yet'; else date -d "@$1" '+%d.%m.%Y %H:%M %Z'; fi
 }
 
 usb_status_render() {
     local config=$1 boot_file=$2 backup_file=$3 state uuid record record_uuid status reason checked success boot_id current_boot now
-    # Login display reads ONLY local configuration/cache files and the boot ID.
+    # Detailed show mode reads only configuration/cache files and the boot ID.
     if [[ ! -e "${config}" && ! -L "${config}" ]]; then
-        printf '\nUSB-Backup: NICHT KONFIGURIERT\n'
+        printf '\nUSB Backup: NOT CONFIGURED\n'
         return 0
     fi
     if ! usb_status_path_is_safe "${config}" file || ! state=$(storage_read_backup_state "${config}"); then
-        printf '\nUSB-Backup: FEHLER - Konfiguration unlesbar/ungueltig\n'
+        printf '\nUSB Backup: USB CONFIGURATION ERROR - unreadable/invalid\n'
         return 0
     fi
     uuid=${state%%|*}
     current_boot=$(usb_status_boot_id) || current_boot=unknown
     now=$(date +%s)
-    printf '\nUSB-Stick beim Boot: '
+    printf '\nUSB stick at boot: '
     if record=$(usb_status_read "${boot_file}"); then
         IFS='|' read -r record_uuid status reason checked success boot_id <<<"${record}"
     else
@@ -196,9 +200,9 @@ usb_status_render() {
         usb_status_text "${status}" "${reason}"
         printf ' - %s\n' "$(usb_status_time "${checked}")"
     else
-        printf 'UNGEPRUEFT (kein gueltiger Status fuer diesen Boot)\n'
+        printf 'NOT VERIFIED (no valid record for this boot)\n'
     fi
-    printf 'Letztes USB-Backup: '
+    printf 'Last USB backup attempt: '
     if record=$(usb_status_read "${backup_file}"); then
         IFS='|' read -r record_uuid status reason checked success boot_id <<<"${record}"
     else
@@ -207,81 +211,126 @@ usb_status_render() {
     if [[ "${record_uuid}" == "${uuid}" ]] && (( checked <= now )); then
         usb_status_text "${status}" "${reason}"
         printf ' - %s\n' "$(usb_status_time "${checked}")"
-        printf 'Letztes erfolgreiches USB-Backup: %s\n' "$(usb_status_time "${success}")"
+        printf 'Last successful USB backup: %s\n' "$(usb_status_time "${success}")"
     else
-        printf 'UNGEPRUEFT\n'
-        printf 'Letztes erfolgreiches USB-Backup: unbekannt\n'
+        printf 'NOT VERIFIED\n'
+        printf 'Last successful USB backup: unknown\n'
     fi
 }
 
-usb_status_short_text() {
+# Read only lsblk metadata. No mount, filesystem repair, or write operation.
+usb_status_presence_from_inventory() {
+    local uuid=$1 inventory=$2 device found_uuid ro filesystem label extra count=0 result=unknown
+    storage_valid_filesystem_uuid "$uuid" || { printf 'unknown\n'; return; }
+    while read -r device found_uuid ro filesystem label extra; do
+        [[ "${found_uuid:-}" == "$uuid" ]] || continue
+        count=$((count + 1))
+        storage_valid_device_path "$device" || { printf 'unknown\n'; return; }
+        if [[ "$ro" != 0 && "$ro" != 1 ]]; then
+            result=unknown
+        elif [[ "$ro" == 1 ]]; then
+            result=read_only
+        elif [[ "${filesystem,,}" != exfat || "$label" != VWBACKUP || -n "${extra:-}" ]]; then
+            result=unreadable
+        else
+            result=detected
+        fi
+    done <<<"$inventory"
+    if (( count == 0 )); then result=missing; elif (( count > 1 )); then result=ambiguous; fi
+    printf '%s\n' "$result"
+}
+
+usb_status_live_presence() {
+    local uuid=$1 inventory
+    if ! inventory=$(timeout --kill-after=1 2 lsblk --list --paths --noheadings --raw \
+        --output NAME,UUID,RO,FSTYPE,LABEL 2>/dev/null); then
+        printf 'unknown\n'
+        return
+    fi
+    usb_status_presence_from_inventory "$uuid" "$inventory"
+}
+
+usb_status_alert_text() {
     case "$1" in
-        detected) printf 'erkannt' ;;
-        ok) printf 'OK' ;;
-        read_only) printf 'schreibgeschuetzt' ;;
-        missing) printf 'nicht erkannt' ;;
-        unreadable) printf 'unlesbar' ;;
-        not_configured) printf 'nicht konfiguriert' ;;
-        checking) printf 'nicht abgeschlossen' ;;
-        unchecked) printf 'ungeprueft' ;;
+        detected) printf 'USB STICK DETECTED' ;;
+        missing) printf 'USB STICK NOT FOUND' ;;
+        read_only) printf 'USB STICK READ-ONLY' ;;
+        unreadable) printf 'USB STICK UNREADABLE' ;;
+        ambiguous) printf 'USB ID AMBIGUOUS' ;;
+        not_configured) printf 'NOT CONFIGURED' ;;
+        unchecked|checking) printf 'NOT YET VERIFIED' ;;
+        unknown) printf 'USB STATUS UNKNOWN' ;;
         error)
             case "${2:-none}" in
-                space) printf 'Speicher voll' ;;
-                checksum) printf 'Pruefsummenfehler' ;;
-                unmount) printf 'Aushaengefehler' ;;
-                interrupted) printf 'abgebrochen' ;;
-                local_backup) printf 'lokales Backup fehlt' ;;
-                invalid_config) printf 'Konfigurationsfehler' ;;
-                topology) printf 'Erkennungsfehler' ;;
-                copy) printf 'Kopierfehler' ;;
-                retention) printf 'Aufbewahrungsfehler' ;;
-                *) printf 'FEHLER' ;;
+                invalid_config) printf 'USB CONFIG ERROR' ;;
+                space) printf 'BACKUP FAILED: NO SPACE' ;;
+                checksum) printf 'BACKUP FAILED: CHECKSUM' ;;
+                unmount) printf 'BACKUP FAILED: UNMOUNT' ;;
+                interrupted) printf 'BACKUP INTERRUPTED' ;;
+                retention) printf 'BACKUP FAILED: RETENTION' ;;
+                *) printf 'USB BACKUP FAILED' ;;
             esac ;;
     esac
 }
 
 usb_status_render_compact() {
     local config=$1 boot_file=$2 backup_file=$3
-    local config_state uuid=- record record_uuid state reason checked success boot_id current_boot now
-    local boot_state=unchecked boot_reason=none boot_time=0 backup_state=unchecked backup_reason=none backup_time=0 last_success=0
+    local config_state uuid record record_uuid state reason checked success boot_id now live
+    local status=unchecked status_reason=none status_time=0 last_seen=0 last_backup=0 backup_state=unchecked backup_reason=none backup_time=0
     local red=$'\033[1;31m' green=$'\033[32m' yellow=$'\033[33m' dim=$'\033[2m' reset=$'\033[0m' color
     if [[ -n "${NO_COLOR:-}" || "${TERM:-}" == dumb ]]; then red=""; green=""; yellow=""; dim=""; reset=""; fi
     now=$(date +%s)
-    current_boot=$(usb_status_boot_id) || current_boot=unknown
-    if [[ ! -e "${config}" && ! -L "${config}" ]]; then
-        boot_state=not_configured
-    elif ! usb_status_path_is_safe "${config}" file || ! config_state=$(storage_read_backup_state "${config}"); then
-        boot_state=error; boot_reason=invalid_config
+    if [[ ! -e "$config" && ! -L "$config" ]]; then
+        status=not_configured
+    elif ! usb_status_path_is_safe "$config" file || ! config_state=$(storage_read_backup_state "$config"); then
+        status=error; status_reason=invalid_config
     else
         uuid=${config_state%%|*}
-        if record=$(usb_status_read "${boot_file}"); then
-            IFS='|' read -r record_uuid state reason checked success boot_id <<<"${record}"
-            if [[ "${record_uuid}" == "${uuid}" && "${boot_id}" == "${current_boot}" ]] && (( checked <= now )); then
-                boot_state=${state}; boot_reason=${reason}; boot_time=${checked}
+        # Historical positive detections need not belong to the current boot.
+        if record=$(usb_status_read "$boot_file"); then
+            IFS='|' read -r record_uuid state reason checked success boot_id <<<"$record"
+            if [[ "$record_uuid" == "$uuid" ]] && (( checked <= now )); then
+                last_seen=$success
+                # Backwards compatibility with boot records written before seen
+                # history was retained in the boot record's success field.
+                if [[ "$state" == detected ]] && (( checked > last_seen )); then last_seen=$checked; fi
             fi
         fi
-        if record=$(usb_status_read "${backup_file}"); then
-            IFS='|' read -r record_uuid state reason checked success boot_id <<<"${record}"
-            if [[ "${record_uuid}" == "${uuid}" ]] && (( checked <= now )); then
-                backup_state=${state}; backup_reason=${reason}; backup_time=${checked}; last_success=${success}
+        if record=$(usb_status_read "$backup_file"); then
+            IFS='|' read -r record_uuid state reason checked success boot_id <<<"$record"
+            if [[ "$record_uuid" == "$uuid" ]] && (( checked <= now )); then
+                backup_state=$state; backup_reason=$reason; backup_time=$checked; last_backup=$success
+                (( success <= last_seen )) || last_seen=$success
             fi
+        fi
+        live=$(usb_status_live_presence "$uuid")
+        case "$live" in detected|missing|read_only|unreadable|ambiguous|unknown) ;; *) live=unknown ;; esac
+        status=$live; status_time=$now
+        case "$live" in detected|read_only|unreadable) last_seen=$now ;; esac
+        if [[ "$live" == detected ]]; then
+            # Detection alone never clears a previous verified-backup failure.
+            case "$backup_state" in
+                error|missing|read_only|unreadable)
+                    status=error; status_reason=$backup_reason; status_time=$backup_time ;;
+                checking) status=checking; status_time=$backup_time ;;
+            esac
         fi
     fi
-    printf '%sUSB-Backup%s\n' "${red}" "${reset}"
-    for record in boot backup; do
-        if [[ "${record}" == boot ]]; then
-            state=${boot_state}; reason=${boot_reason}; checked=${boot_time}
-            printf '  Stick:  '
-        else
-            state=${backup_state}; reason=${backup_reason}; checked=${backup_time}
-            printf '  Backup: '
-        fi
-        case "${state}" in ok) color=${green} ;; error|unreadable|read_only) color=${red} ;; *) color=${yellow} ;; esac
-        printf '%s%s%s' "${color}" "$(usb_status_short_text "${state}" "${reason}")" "${reset}"
-        if (( checked > 0 )); then printf ' %s| %s%s' "${dim}" "$(date -d "@${checked}" '+%d.%m. %H:%M')" "${reset}"; fi
-        printf '\n'
-    done
-    printf '  Erfolg: %s' "${dim}"
-    if (( last_success > 0 )); then date -d "@${last_success}" '+%d.%m. %H:%M' | tr -d '\n'; else printf 'unbekannt'; fi
-    printf '%s\n' "${reset}"
+    printf '%sUSB Backup%s\n' "$red" "$reset"
+    case "$status" in detected|unchecked|checking|not_configured) color=$yellow ;; *) color=$red ;; esac
+    printf '  Status:      %s%s%s' "$color" "$(usb_status_alert_text "$status" "$status_reason")" "$reset"
+    if (( status_time > 0 )); then printf ' %s| %s%s' "$dim" "$(date -d "@$status_time" '+%d.%m. %H:%M')" "$reset"; fi
+    printf '\n  Last seen:   %s' "$dim"
+    if (( last_seen > 0 )); then
+        printf '%s' "$(date -d "@$last_seen" '+%d.%m. %H:%M')"
+        case "${live:-}" in detected|read_only|unreadable) ;; *) printf ' (saved)' ;; esac
+    else
+        printf 'unknown'
+    fi
+    printf '%s\n  Last backup: ' "$reset"
+    color=$dim
+    [[ "$backup_state" != ok ]] || color=$green
+    printf '%s' "$color"
+    if (( last_backup > 0 )); then printf '%s' "$(date -d "@$last_backup" '+%d.%m. %H:%M')"; else printf 'unknown'; fi
+    printf '%s\n' "$reset"
 }

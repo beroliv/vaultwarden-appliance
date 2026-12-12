@@ -359,16 +359,24 @@ It then creates one GPT partition with an exFAT filesystem labeled `VWBACKUP`.
 
 ### USB status in the login MOTD
 
-SSH logins using the system's normal PAM MOTD display show a compact cached
-USB block, with a red title, green backup success, yellow detected/unchecked
-status and red errors:
+SSH logins and manual `motd` calls show a compact English USB block. Missing,
+read-only, unreadable, ambiguous or unknown device states are prominently red:
 
 ```text
-USB-Backup
-  Stick:  erkannt | 12.12. 10:49
-  Backup: OK | 12.12. 02:30
-  Erfolg: 12.12. 02:30
+USB Backup
+  Status:      USB STICK NOT FOUND | 12.12. 11:57
+  Last seen:   12.12. 11:56 (saved)
+  Last backup: 12.12. 11:32
 ```
+
+Each compact display performs a short read-only `lsblk` metadata query for the
+configured UUID, filesystem/label and write protection, with a two-second timeout
+and a one-second kill grace. No mount, repair, device write or full surface scan
+is performed. Query errors/timeouts show `USB STATUS UNKNOWN`, not an assumed
+missing or healthy device. Detection is yellow, not proof of working storage.
+An earlier USB backup failure remains red when the stick is detected again;
+only a successful USB backup clears that failure. Verified backup timestamps are
+green; prior success remains historical when a later failure occurs.
 
 When a supported infra MOTD generator is present, the appliance installer places
 this block directly before **Docker**, after **Services**. The separate
@@ -409,17 +417,23 @@ Manual and scheduled backups record their existing USB replication result.
 and successful synchronization/unmount. Missing media, write protection, mount,
 copy, space, checksum, retention and unmount errors are retained with timestamps.
 A verified later USB backup clears an earlier error; merely detecting the stick
-at boot does not clear it. A configured but absent stick shows `NICHT ERKANNT`;
+at boot or MOTD display does not clear it. A configured but absent stick shows
+`USB STICK NOT FOUND`;
 absence cannot distinguish an unplugged stick from one that has failed completely.
 
-The MOTD reads only local configuration and two root-owned cache files:
-`/opt/vaultwarden/.usb-boot-status` and `.usb-backup-status`. It never accesses
-USB at login and requires no mail account, push service, SMART tools, repair
-utility or additional test writes. Boot information from a previous boot,
-invalid cache data, or status for another configured UUID is shown as
-`UNGEPRUEFT`. The last successful USB-backup timestamp is independent of the boot
-result. These are historical observations, not a prediction of stick lifetime;
-unplugging or failure after a check is noticed at the next boot/backup check.
+The MOTD combines the live metadata query with two root-owned cache files:
+`/opt/vaultwarden/.usb-boot-status` and `.usb-backup-status`. `Last backup` means
+only the last fully successful USB copy. `Last seen` uses the current uniquely
+identified device when present; otherwise `(saved)` denotes the most recent
+retained positive boot/backup observation. Display-only observations are not
+written to the cache. The original seven-line format remains compatible; the
+boot record retains its last positive detection across a later missing-stick
+boot, independently of the USB-backup success history.
+
+There is no mail account, push service, SMART requirement, periodic polling or
+additional USB test write. Metadata detection cannot prove that every flash
+block is readable or predict stick lifetime; full copy verification remains part
+of actual backups. The helper's `show` mode remains a cached-only detailed report.
 
 ## Updates
 
