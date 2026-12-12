@@ -785,7 +785,12 @@ compatibility marker `# infra: vaultwarden-usb-column-v1` in an executable regul
 `10-infra-status` generator suppresses the separate appliance entry after a
 successful cached render. A failed render leaves an unavailable-status warning.
 The appliance installer MUST NOT rewrite infra's generator or unrelated PAM/SSH
-or MOTD files. Integration is deployed separately through the infra repository.
+or MOTD files. Integration is deployed separately through the infra repository. Its targeted
+`deploy/update-usb-motd.sh` updater preserves the installed generator outside the
+inserted block, creates a backup, validates syntax and atomically replaces the
+file. It refuses unsafe/ambiguous files or conflicting existing USB integration;
+reruns are idempotent. This avoids overwriting live display variants with an
+older generic repository template.
 MOTD visibility relies on the host's normal PAM MOTD setup.
 
 Installer/bootstrap validation and managed library/helper installation MUST

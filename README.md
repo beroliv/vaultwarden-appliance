@@ -378,12 +378,19 @@ compact block appears as its own MOTD entry. `NO_COLOR=1` or `TERM=dumb` disable
 color in the USB block.
 
 This placement requires both the appliance update and the updated infra
-`configs/10-infra-status` file. After pulling the infra repository, install only
-that MOTD generator from its checkout:
+MOTD integration. After pulling the infra repository, run its targeted updater
+from that checkout:
 
 ```bash
-sudo install -m 755 configs/10-infra-status /etc/update-motd.d/10-infra-status
+sudo bash deploy/update-usb-motd.sh
 ```
+
+It backs up the installed generator under `/var/backups/infra-motd/`, inserts
+only the USB block before Docker, validates Bash syntax and replaces the file
+atomically. Existing Reboot/RAM/service/Docker display variants are retained;
+a repeated run does not duplicate the section. Unsafe or ambiguous targets are
+refused. Replacing the whole generator with the repository template is not
+necessary.
 
 The appliance installer never overwrites infra's generator or changes SSH/PAM
 settings. Full timestamped status remains available through the helper's `show`
