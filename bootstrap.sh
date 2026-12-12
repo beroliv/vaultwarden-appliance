@@ -233,10 +233,11 @@ validate_project_files() {
     local -a required_directories=(lib libexec systemd)
     local -a required_files=(
         install.sh remove.sh vwctl mdns-publisher VERSION
-        lib/common.sh lib/network.sh lib/docker.sh lib/caddy.sh lib/mdns.sh lib/storage.sh
-        libexec/backup libexec/restore libexec/usb-setup
+        lib/common.sh lib/network.sh lib/docker.sh lib/caddy.sh lib/mdns.sh lib/storage.sh lib/usb-status.sh
+        libexec/backup libexec/restore libexec/usb-setup libexec/usb-status libexec/usb-motd
         systemd/vaultwarden-appliance-backup.service
         systemd/vaultwarden-appliance-backup.timer
+        systemd/vaultwarden-appliance-usb-status.service
     )
 
     for path in "${required_directories[@]}"; do

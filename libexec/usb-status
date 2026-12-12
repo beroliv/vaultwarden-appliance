@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Vaultwarden Appliance USB status helper
+set -euo pipefail
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ -f "${SCRIPT_DIR}/../lib/usb-status.sh" && ! -L "${SCRIPT_DIR}/../lib/usb-status.sh" ]]; then
+    LIB_DIR=$(cd -- "${SCRIPT_DIR}/../lib" && pwd -P)
+else
+    LIB_DIR=/usr/local/lib/vaultwarden-appliance
+fi
+for library in common storage usb-status; do
+    [[ -f "${LIB_DIR}/${library}.sh" && ! -L "${LIB_DIR}/${library}.sh" ]] || exit 1
+    . "${LIB_DIR}/${library}.sh"
+done
+readonly INSTALL_DIR=/opt/vaultwarden
+case "${1:-}" in
+    show)
+        (( $# == 1 )) || exit 1
+        usb_status_render "${INSTALL_DIR}/.backup-device" "${INSTALL_DIR}/.usb-boot-status" "${INSTALL_DIR}/.usb-backup-status"
+        ;;
+    boot)
+        (( $# == 1 && EUID == 0 )) || exit 1
+        [[ -f "${INSTALL_DIR}/.vaultwarden-appliance" && ! -L "${INSTALL_DIR}/.vaultwarden-appliance" ]] || exit 1
+        if command_exists udevadm; then udevadm settle --timeout=5 || true; fi
+        usb_status_probe_boot "${INSTALL_DIR}/.backup-device" "${INSTALL_DIR}/.usb-boot-status"
+        ;;
+    *) exit 1 ;;
+esac

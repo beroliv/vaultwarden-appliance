@@ -13,7 +13,7 @@ else
     LIB_DIR="/usr/local/lib/vaultwarden-appliance"
 fi
 readonly LIB_DIR
-for library in common network docker storage; do
+for library in common network docker storage usb-status; do
     library_path="${LIB_DIR}/${library}.sh"
     if [[ ! -f "${library_path}" || -L "${library_path}" ]]; then
         printf 'Error: Required backup library is missing or unsafe: %s\n' \
@@ -63,6 +63,7 @@ BACKUP_LOCAL_PARTIAL_ARCHIVE=""
 BACKUP_LOCAL_PARTIAL_CHECKSUM=""
 BACKUP_USB_PARTIAL_ARCHIVE=""
 BACKUP_USB_PARTIAL_CHECKSUM=""
+BACKUP_USB_STATUS_PENDING=0
 
 backup_ok() {
     printf '[ OK ] %s\n' "$1"
@@ -121,6 +122,9 @@ backup_cleanup() {
     if (( BACKUP_MOUNTPOINT_CREATED == 1 )) &&
        [[ -d "${BACKUP_MOUNTPOINT}" && ! -L "${BACKUP_MOUNTPOINT}" ]]; then
         rmdir -- "${BACKUP_MOUNTPOINT}" 2>/dev/null || true
+    fi
+    if (( BACKUP_USB_STATUS_PENDING == 1 )); then
+        backup_usb_report error interrupted || final_status=1
     fi
     exit "${final_status}"
 }
@@ -901,6 +905,19 @@ backup_create_local_generation() {
     BACKUP_LOCAL_ARCHIVE=${destination_archive}
 }
 
+backup_usb_report() {
+    local state=$1 reason=$2
+    if ! usb_status_write "${INSTALL_DIR}/.usb-backup-status" "${BACKUP_UUID:--}" "${state}" "${reason}"; then
+        backup_error "Unable to persist USB backup status for the MOTD."
+        return 1
+    fi
+    if [[ "${state}" == checking ]]; then
+        BACKUP_USB_STATUS_PENDING=1
+    else
+        BACKUP_USB_STATUS_PENDING=0
+    fi
+}
+
 backup_replicate_usb() {
     local local_archive=$1
     local mount_status
@@ -909,17 +926,21 @@ backup_replicate_usb() {
     local usb_directory
     local copy_status
 
+    BACKUP_UUID=""
     if backup_read_state; then
         :
     else
         read_status=$?
         if (( read_status == 2 )); then
             printf '[INFO] USB replication skipped: no backup medium is configured.\n'
-            return 0
+            backup_usb_report not_configured none
+            return $?
         fi
         backup_error "USB replication failed: configured backup-media state is unsafe or invalid."
+        backup_usb_report error invalid_config || true
         return 1
     fi
+    backup_usb_report checking checking || return 1
     if backup_resolve_media; then
         :
     else
@@ -927,9 +948,18 @@ backup_replicate_usb() {
         if (( resolve_status == 2 )); then
             printf '[INFO] USB replication skipped: configured medium %s is not connected.\n' \
                 "${BACKUP_UUID}"
-            return 0
+            backup_usb_report missing missing
+            return $?
         fi
         backup_error "USB replication failed: $(backup_media_lookup_error "${resolve_status}")."
+        if usb_status_uuid_is_read_only "${BACKUP_TOPOLOGY}" "${BACKUP_UUID}"; then
+            backup_usb_report read_only read_only || true
+        else
+            case "${resolve_status}" in
+                4|5|6) backup_usb_report unreadable unreadable || true ;;
+                *) backup_usb_report error topology || true ;;
+            esac
+        fi
         return 1
     fi
     backup_ok "Backup media: ${BACKUP_LABEL} (${BACKUP_UUID})"
@@ -938,6 +968,7 @@ backup_replicate_usb() {
     else
         mount_status=$?
         backup_error "USB replication failed: unable to establish a unique safe writable mount (code ${mount_status})."
+        backup_usb_report unreadable mount || true
         return 1
     fi
     usb_directory="${BACKUP_ACTIVE_MOUNTPOINT}/backups"
@@ -953,6 +984,12 @@ backup_replicate_usb() {
             6) backup_error "USB replication failed: copied archive is unreadable or incomplete." ;;
             *) backup_error "USB replication failed while copying the verified local generation." ;;
         esac
+        case "${copy_status}" in
+            4) backup_usb_report error space || true ;;
+            5) backup_usb_report error checksum || true ;;
+            6) backup_usb_report unreadable unreadable || true ;;
+            *) backup_usb_report error copy || true ;;
+        esac
         backup_clear_usb_partials || backup_error "Unable to remove incomplete USB temporary files safely."
         backup_finish_mount || backup_error "Unable to unmount backup filesystem after replication failure."
         return 1
@@ -960,14 +997,17 @@ backup_replicate_usb() {
     if ! backup_apply_retention "${usb_directory}" "${USB_RETENTION_GENERATIONS}" \
         "${usb_directory}/${local_archive##*/}" "${BACKUP_WORK_DIR}"; then
         backup_error "USB retention failed closed; the new USB copy and all extra generations were preserved."
+        backup_usb_report error retention || true
         backup_finish_mount || backup_error "Unable to unmount backup filesystem after retention failure."
         return 1
     fi
     backup_ok "USB retention kept the newest ${USB_RETENTION_GENERATIONS} valid generations"
     backup_finish_mount || {
         backup_error "USB copy succeeded, but the appliance could not unmount its temporary mount."
+        backup_usb_report error unmount || true
         return 1
     }
+    backup_usb_report ok none
 }
 
 backup_format_generation_time() {

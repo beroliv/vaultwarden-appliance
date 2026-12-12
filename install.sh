@@ -9,7 +9,7 @@ readonly SCRIPT_DIR
 readonly LIB_SOURCE_DIR="${SCRIPT_DIR}/lib"
 readonly LIB_TARGET_DIR="/usr/local/lib/vaultwarden-appliance"
 
-for library in common network docker caddy mdns storage; do
+for library in common network docker caddy mdns storage usb-status; do
     library_path="${LIB_SOURCE_DIR}/${library}.sh"
     if [[ ! -f "${library_path}" || -L "${library_path}" ]]; then
         printf '[FAIL] Required installer library is missing or unsafe: %s\n' "${library_path}" >&2
@@ -41,6 +41,14 @@ readonly BACKUP_SOURCE="${SCRIPT_DIR}/libexec/backup"
 readonly BACKUP_TARGET="/usr/local/libexec/vaultwarden-appliance-backup"
 readonly RESTORE_SOURCE="${SCRIPT_DIR}/libexec/restore"
 readonly RESTORE_TARGET="/usr/local/libexec/vaultwarden-appliance-restore"
+readonly USB_STATUS_SOURCE="${SCRIPT_DIR}/libexec/usb-status"
+readonly USB_STATUS_TARGET="/usr/local/libexec/vaultwarden-appliance-usb-status"
+readonly USB_MOTD_SOURCE="${SCRIPT_DIR}/libexec/usb-motd"
+readonly USB_MOTD_DIRECTORY="/etc/update-motd.d"
+readonly USB_MOTD_TARGET="${USB_MOTD_DIRECTORY}/60-vaultwarden-usb"
+readonly USB_STATUS_UNIT_SOURCE="${SCRIPT_DIR}/systemd/vaultwarden-appliance-usb-status.service"
+readonly USB_STATUS_UNIT_FILE="/etc/systemd/system/vaultwarden-appliance-usb-status.service"
+readonly USB_STATUS_UNIT="vaultwarden-appliance-usb-status.service"
 readonly LOCAL_BACKUP_DIR="${INSTALL_DIR}/backups"
 readonly BACKUP_SERVICE_SOURCE="${SCRIPT_DIR}/systemd/vaultwarden-appliance-backup.service"
 readonly BACKUP_TIMER_SOURCE="${SCRIPT_DIR}/systemd/vaultwarden-appliance-backup.timer"
@@ -88,6 +96,18 @@ for unit_source in "${BACKUP_SERVICE_SOURCE}" "${BACKUP_TIMER_SOURCE}"; do
     fi
 done
 unset unit_source
+for usb_status_entry in \
+    "${USB_STATUS_SOURCE}|# Vaultwarden Appliance USB status helper" \
+    "${USB_MOTD_SOURCE}|# Vaultwarden Appliance USB MOTD" \
+    "${USB_STATUS_UNIT_SOURCE}|# Vaultwarden Appliance USB boot status"; do
+    IFS='|' read -r usb_status_source usb_status_marker <<<"${usb_status_entry}"
+    if [[ ! -f "${usb_status_source}" || -L "${usb_status_source}" ]] ||
+       ! grep -Fxq "${usb_status_marker}" "${usb_status_source}"; then
+        printf '[FAIL] Required USB status source is missing or unsafe: %s\n' "${usb_status_source}" >&2
+        exit 1
+    fi
+done
+unset usb_status_entry usb_status_source usb_status_marker
 
 ERRORS=0
 WARNINGS=0
@@ -1774,7 +1794,7 @@ install_vwctl() {
         return 1
     fi
     install -d -m 0755 "${LIB_TARGET_DIR}"
-    for library in common network docker caddy mdns storage; do
+    for library in common network docker caddy mdns storage usb-status; do
         source_library="${LIB_SOURCE_DIR}/${library}.sh"
         target_library="${LIB_TARGET_DIR}/${library}.sh"
         if [[ ! -f "${source_library}" || -L "${source_library}" ]]; then
@@ -1836,6 +1856,47 @@ install_vwctl() {
     fi
 
     ok "Installed the appliance management command, USB setup, backup, and restore helpers."
+}
+
+install_usb_status() {
+    local entry source target marker directory
+    section "USB backup status in MOTD"
+    for directory in "${USB_MOTD_DIRECTORY}"; do
+        if [[ -e "${directory}" || -L "${directory}" ]]; then
+            [[ -d "${directory}" && ! -L "${directory}" &&
+               "$(stat -c '%u' "${directory}")" == 0 ]] || {
+                error "Unsafe MOTD directory: ${directory}."; return 1;
+            }
+            (( (8#$(stat -c '%a' "${directory}") & 8#022) == 0 )) || return 1
+        else
+            install -d -m 0755 "${directory}"
+        fi
+    done
+    for entry in \
+        "${USB_STATUS_SOURCE}|${USB_STATUS_TARGET}|# Vaultwarden Appliance USB status helper" \
+        "${USB_MOTD_SOURCE}|${USB_MOTD_TARGET}|# Vaultwarden Appliance USB MOTD" \
+        "${USB_STATUS_UNIT_SOURCE}|${USB_STATUS_UNIT_FILE}|# Vaultwarden Appliance USB boot status"; do
+        IFS='|' read -r source target marker <<<"${entry}"
+        [[ -f "${source}" && ! -L "${source}" ]] && grep -Fxq "${marker}" "${source}" || {
+            error "Missing or unsafe USB status source: ${source}."; return 1;
+        }
+        if [[ -e "${target}" || -L "${target}" ]]; then
+            usb_status_path_is_safe "${target}" file && grep -Fxq "${marker}" "${target}" || {
+                error "USB status target is not appliance-managed: ${target}."; return 1;
+            }
+        fi
+    done
+    install -m 0755 "${USB_STATUS_SOURCE}" "${USB_STATUS_TARGET}" || return 1
+    install -m 0755 "${USB_MOTD_SOURCE}" "${USB_MOTD_TARGET}" || return 1
+    install -m 0644 "${USB_STATUS_UNIT_SOURCE}" "${USB_STATUS_UNIT_FILE}" || return 1
+    systemctl daemon-reload || return 1
+    systemctl enable "${USB_STATUS_UNIT}" || return 1
+    # Initialize the cached presence record on installation/rerun as well.
+    # This never mounts or writes to the USB medium.
+    timeout 30 "${USB_STATUS_TARGET}" boot || {
+        error "Unable to initialize cached USB boot status."; return 1;
+    }
+    ok "MOTD reads cached USB boot/backup status; no mail or periodic USB probes."
 }
 
 install_appliance_version() {
@@ -1958,6 +2019,7 @@ main() {
     install_vwctl
     configure_local_backup_directory
     reconcile_backup_state_permissions
+    install_usb_status
     install_backup_automation
 
     print_completion_summary

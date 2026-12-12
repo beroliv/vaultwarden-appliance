@@ -1,0 +1,14 @@
+# Vaultwarden Appliance USB boot status
+[Unit]
+Description=Record Vaultwarden backup USB presence at boot (no mount or writes to USB)
+After=local-fs.target systemd-udev-trigger.service
+Before=vaultwarden-appliance-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vaultwarden-appliance-usb-status boot
+TimeoutStartSec=30
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

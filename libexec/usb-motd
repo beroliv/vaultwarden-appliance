@@ -1,0 +1,4 @@
+#!/bin/sh
+# Vaultwarden Appliance USB MOTD
+# Display cached system-disk records only. Never probe or mount USB at login.
+exec /usr/local/libexec/vaultwarden-appliance-usb-status show

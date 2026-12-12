@@ -357,6 +357,37 @@ ERASE USB
 
 It then creates one GPT partition with an exFAT filesystem labeled `VWBACKUP`.
 
+### USB status in the login MOTD
+
+SSH logins using the system's normal PAM MOTD display show cached USB status:
+
+```text
+USB-Stick beim Boot: ERKANNT (keine Schreibpruefung) - <time>
+Letztes USB-Backup: OK - <time>
+Letztes erfolgreiches USB-Backup: <time>
+```
+
+The boot check identifies the configured UUID and device write protection. It
+never mounts, repairs, or writes to the USB stick. The installer initializes the
+same presence record on installation and reruns. There is no periodic USB check.
+
+Manual and scheduled backups record their existing USB replication result.
+`OK` is recorded only after copying, checksum/archive verification, retention,
+and successful synchronization/unmount. Missing media, write protection, mount,
+copy, space, checksum, retention and unmount errors are retained with timestamps.
+A verified later USB backup clears an earlier error; merely detecting the stick
+at boot does not clear it. A configured but absent stick shows `NICHT ERKANNT`;
+absence cannot distinguish an unplugged stick from one that has failed completely.
+
+The MOTD reads only local configuration and two root-owned cache files:
+`/opt/vaultwarden/.usb-boot-status` and `.usb-backup-status`. It never accesses
+USB at login and requires no mail account, push service, SMART tools, repair
+utility or additional test writes. Boot information from a previous boot,
+invalid cache data, or status for another configured UUID is shown as
+`UNGEPRUEFT`. The last successful USB-backup timestamp is independent of the boot
+result. These are historical observations, not a prediction of stick lifetime;
+unplugging or failure after a check is noticed at the next boot/backup check.
+
 ## Updates
 
 Before applying any update, make sure a current backup exists outside the

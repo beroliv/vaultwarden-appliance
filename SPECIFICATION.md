@@ -738,6 +738,51 @@ Administrators may independently replicate `/opt/vaultwarden/backups` with
 Syncthing, rsync, NAS tools, or other secure systems. Those tools and targets are
 not configured by the appliance.
 
+### 16.4 Cached USB status in MOTD
+
+The appliance MUST record USB presence/write protection at boot and the result
+of existing USB replication during manual/scheduled backups. No periodic probe,
+additional USB mount at login/boot, test write, repair or mail service is allowed.
+`vaultwarden-appliance-usb-status.service` is a boot-only oneshot after local
+filesystems/udev triggering, ordered before the automatic backup service. A
+bounded udev-settle wait may precede inventory; the unit has a 30-second timeout.
+The installer enables it and initializes presence metadata on installation/rerun.
+
+Boot inspection uses the configured UUID and existing topology/system-device
+validation. It reports detected, missing, write-protected or invalid/unreadable
+metadata without claiming full backup health. Backup status MUST report missing
+media, mount/copy/space/checksum/retention/sync/unmount errors. Success is recorded
+only after the existing copy verification, retention and finish-mount sequence
+succeeds. Signal/interruption cleanup records an incomplete USB attempt; an
+uncatchable termination may leave an explicit incomplete/unchecked record. A
+missing optional medium continues to preserve successful local-backup behavior.
+Status persistence failure MUST be reported as a failure; it MUST NOT produce
+a newly successful record or jeopardize the verified local backup.
+
+Records are independent root-owned 0644 files under `/opt/vaultwarden`:
+`.usb-boot-status` and `.usb-backup-status`. They contain a fixed marker followed
+by validated UUID, state, reason, checked/success epoch timestamps and boot ID.
+They MUST be atomically replaced, never sourced/evaluated, and reject symlink,
+non-regular or group/world-writable paths. Backup last-success time is retained
+only for the same configured UUID. Boot updates MUST NOT overwrite backup errors
+or backup last-success time. Invalid/future/mismatched data is displayed as
+unchecked. A previous-boot presence record MUST NOT be reported as current.
+Cache records are operational state and MUST NOT change the schema-1 archive.
+
+The managed `/etc/update-motd.d/60-vaultwarden-usb` entry invokes only the helper's
+cached display mode. Login MUST NOT enumerate, mount, read from, or write to USB.
+The display shows boot observation, last USB-backup result and last success with
+explicit timestamps. A later unplug or failure cannot be detected without a
+subsequent boot/backup observation; historical OK MUST NOT be described as a
+lifetime/continuous-health guarantee. Existing PAM/SSH and unrelated MOTD entries
+MUST remain unchanged. MOTD visibility relies on the host's normal PAM MOTD setup.
+
+Installer/bootstrap validation and managed library/helper installation MUST
+include all new artifacts. Reruns preserve backup result records. Removal stops
+and disables only the managed USB boot-status unit and removes the owned helper,
+MOTD entry, library and unit; caches leave with the installation tree. Foreign
+replacement files are refused, and unrelated login messages remain.
+
 ### Browser Root CA distribution
 
 The existing Caddy container MUST serve the current public Root CA at
@@ -998,6 +1043,14 @@ packages during removal or change unrelated users, groups, services, network
 configuration, or storage.
 
 ## 20. Release readiness
+
+USB MOTD implementation checks cover cached-state validation, independent boot
+and backup history, missing/read-only/unsafe media, backup failures and signals,
+no USB accesses in display mode, fresh install/rerun/refused foreign files and
+owned-file removal (`tests/usb-status.sh`, `tests/usb-backup-status.sh`, and
+`tests/usb-status-lifecycle.sh`). Hardware/systemd/PAM operations use fixtures;
+actual boot/login/USB fault validation on Nova remains pending. The current
+implementation does not bump the released version or modify its existing tag.
 
 Manual Docker image cleanup has offline checks (`bash tests/cleanup.sh`)
 covering inventory/cancel, native image-only prune, preservation of stopped

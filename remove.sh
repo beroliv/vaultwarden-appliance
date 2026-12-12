@@ -29,6 +29,10 @@ readonly VWCTL_FILE="/usr/local/bin/vwctl"
 readonly USB_SETUP_FILE="/usr/local/libexec/vaultwarden-appliance-usb-setup"
 readonly BACKUP_FILE="/usr/local/libexec/vaultwarden-appliance-backup"
 readonly RESTORE_FILE="/usr/local/libexec/vaultwarden-appliance-restore"
+readonly USB_STATUS_FILE="/usr/local/libexec/vaultwarden-appliance-usb-status"
+readonly USB_MOTD_FILE="/etc/update-motd.d/60-vaultwarden-usb"
+readonly USB_STATUS_UNIT_FILE="/etc/systemd/system/vaultwarden-appliance-usb-status.service"
+readonly USB_STATUS_UNIT="vaultwarden-appliance-usb-status.service"
 readonly MDNS_WRAPPER_FILE="/usr/local/libexec/vaultwarden-appliance-mdns"
 readonly LIBRARY_DIR="/usr/local/lib/vaultwarden-appliance"
 readonly MDNS_ENV_FILE="/etc/default/vaultwarden-appliance-mdns"
@@ -41,6 +45,9 @@ readonly BACKUP_TIMER="vaultwarden-appliance-backup.timer"
 readonly CONFIRMATION_TEXT="REMOVE VAULTWARDEN"
 
 readonly -a INSTALLED_FILES=(
+    "${USB_STATUS_FILE}|# Vaultwarden Appliance USB status helper"
+    "${USB_MOTD_FILE}|# Vaultwarden Appliance USB MOTD"
+    "${USB_STATUS_UNIT_FILE}|# Vaultwarden Appliance USB boot status"
     "${VWCTL_FILE}|# Vaultwarden Appliance vwctl"
     "${USB_SETUP_FILE}|# Vaultwarden Appliance USB setup"
     "${BACKUP_FILE}|# Vaultwarden Appliance manual backup"
@@ -52,6 +59,7 @@ readonly -a INSTALLED_FILES=(
     "${BACKUP_TIMER_FILE}|# Vaultwarden Appliance automatic backup"
 )
 readonly -a INSTALLED_LIBRARIES=(
+    "${LIBRARY_DIR}/usb-status.sh|# Vaultwarden Appliance cached USB status (never source persisted state)."
     "${LIBRARY_DIR}/common.sh|command_exists() {"
     "${LIBRARY_DIR}/network.sh|detect_ipv4_address() {"
     "${LIBRARY_DIR}/docker.sh|container_exists() {"
@@ -60,6 +68,7 @@ readonly -a INSTALLED_LIBRARIES=(
     "${LIBRARY_DIR}/storage.sh|storage_collect_topology() {"
 )
 readonly -a SYSTEMD_UNITS=(
+    "${USB_STATUS_UNIT}|${USB_STATUS_UNIT_FILE}|# Vaultwarden Appliance USB boot status"
     "${MDNS_SERVICE}|${MDNS_SERVICE_FILE}|# Vaultwarden Appliance mDNS"
     "${BACKUP_SERVICE}|${BACKUP_SERVICE_FILE}|# Vaultwarden Appliance automatic backup"
     "${BACKUP_TIMER}|${BACKUP_TIMER_FILE}|# Vaultwarden Appliance automatic backup"
@@ -602,6 +611,8 @@ remove_stop_unit() {
 }
 
 remove_stop_services() {
+    remove_stop_disable_unit "${USB_STATUS_UNIT}" "USB boot-status service" || \
+        remove_record_error "Unable to stop and disable ${USB_STATUS_UNIT}."
     remove_stop_disable_unit "${BACKUP_TIMER}" "Automatic-backup timer" ||
         remove_record_error "Unable to stop and disable ${BACKUP_TIMER}."
     remove_stop_unit "${BACKUP_SERVICE}" "Automatic-backup service" ||
@@ -611,6 +622,7 @@ remove_stop_services() {
 }
 
 remove_services_are_stopped() {
+    remove_unit_is_inactive "${USB_STATUS_UNIT}" &&
     remove_unit_is_inactive "${BACKUP_TIMER}" &&
         remove_unit_is_inactive "${BACKUP_SERVICE}" &&
         remove_unit_is_inactive "${MDNS_SERVICE}"
