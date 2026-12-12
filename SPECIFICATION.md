@@ -778,9 +778,8 @@ Login MUST NOT enumerate, mount, read from, or write to USB. A later unplug or
 failure cannot be detected without a subsequent boot/backup observation;
 historical OK MUST NOT be described as a lifetime/continuous-health guarantee.
 
-The optional `beroliv/infra` generator integrates this block beside its System
-section using ANSI-aware visible widths. Narrow terminals stack it below System;
-unknown width falls back to 80 columns. It detects the optional installed helper
+The optional `beroliv/infra` generator renders this block directly before its
+Docker section, after Services. It detects the optional installed helper
 without requiring appliance installation on other infrastructure hosts. The
 compatibility marker `# infra: vaultwarden-usb-column-v1` in an executable regular
 `10-infra-status` generator suppresses the separate appliance entry after a

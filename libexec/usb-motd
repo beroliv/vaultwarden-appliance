@@ -1,8 +1,8 @@
 #!/bin/sh
 # Vaultwarden Appliance USB MOTD
 # Display cached system-disk records only. Never probe or mount USB at login.
-# A compatible infra generator renders the same block beside System (or below
-# on narrow terminals); avoid printing it a second time here.
+# A compatible infra generator renders the same block before Docker;
+# avoid printing it a second time here.
 INFRA_MOTD=/etc/update-motd.d/10-infra-status
 if [ -f "$INFRA_MOTD" ] && [ ! -L "$INFRA_MOTD" ] && [ -x "$INFRA_MOTD" ] &&
    grep -Fq '# infra: vaultwarden-usb-column-v1' "$INFRA_MOTD"; then

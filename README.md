@@ -370,14 +370,14 @@ USB-Backup
   Erfolg: 12.12. 02:30
 ```
 
-On hosts using the updated `beroliv/infra` MOTD generator, this block appears to
-the right of **System** when the terminal is wide enough, or below System on
-narrow terminals. The separate appliance entry suppresses its duplicate output
+On hosts using the updated `beroliv/infra` MOTD generator, this block appears in
+its own section directly before **Docker**, after **Services**. The separate
+appliance entry suppresses its duplicate output
 when the compatible generator is executable. Without that integration, the same
 compact block appears as its own MOTD entry. `NO_COLOR=1` or `TERM=dumb` disables
 color in the USB block.
 
-The right column requires both the appliance update and the updated infra
+This placement requires both the appliance update and the updated infra
 `configs/10-infra-status` file. After pulling the infra repository, install only
 that MOTD generator from its checkout:
 
