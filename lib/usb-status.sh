@@ -213,3 +213,75 @@ usb_status_render() {
         printf 'Letztes erfolgreiches USB-Backup: unbekannt\n'
     fi
 }
+
+usb_status_short_text() {
+    case "$1" in
+        detected) printf 'erkannt' ;;
+        ok) printf 'OK' ;;
+        read_only) printf 'schreibgeschuetzt' ;;
+        missing) printf 'nicht erkannt' ;;
+        unreadable) printf 'unlesbar' ;;
+        not_configured) printf 'nicht konfiguriert' ;;
+        checking) printf 'nicht abgeschlossen' ;;
+        unchecked) printf 'ungeprueft' ;;
+        error)
+            case "${2:-none}" in
+                space) printf 'Speicher voll' ;;
+                checksum) printf 'Pruefsummenfehler' ;;
+                unmount) printf 'Aushaengefehler' ;;
+                interrupted) printf 'abgebrochen' ;;
+                local_backup) printf 'lokales Backup fehlt' ;;
+                invalid_config) printf 'Konfigurationsfehler' ;;
+                topology) printf 'Erkennungsfehler' ;;
+                copy) printf 'Kopierfehler' ;;
+                retention) printf 'Aufbewahrungsfehler' ;;
+                *) printf 'FEHLER' ;;
+            esac ;;
+    esac
+}
+
+usb_status_render_compact() {
+    local config=$1 boot_file=$2 backup_file=$3
+    local config_state uuid=- record record_uuid state reason checked success boot_id current_boot now
+    local boot_state=unchecked boot_reason=none boot_time=0 backup_state=unchecked backup_reason=none backup_time=0 last_success=0
+    local red=$'\033[1;31m' green=$'\033[32m' yellow=$'\033[33m' dim=$'\033[2m' reset=$'\033[0m' color
+    if [[ -n "${NO_COLOR:-}" || "${TERM:-}" == dumb ]]; then red=""; green=""; yellow=""; dim=""; reset=""; fi
+    now=$(date +%s)
+    current_boot=$(usb_status_boot_id) || current_boot=unknown
+    if [[ ! -e "${config}" && ! -L "${config}" ]]; then
+        boot_state=not_configured
+    elif ! usb_status_path_is_safe "${config}" file || ! config_state=$(storage_read_backup_state "${config}"); then
+        boot_state=error; boot_reason=invalid_config
+    else
+        uuid=${config_state%%|*}
+        if record=$(usb_status_read "${boot_file}"); then
+            IFS='|' read -r record_uuid state reason checked success boot_id <<<"${record}"
+            if [[ "${record_uuid}" == "${uuid}" && "${boot_id}" == "${current_boot}" ]] && (( checked <= now )); then
+                boot_state=${state}; boot_reason=${reason}; boot_time=${checked}
+            fi
+        fi
+        if record=$(usb_status_read "${backup_file}"); then
+            IFS='|' read -r record_uuid state reason checked success boot_id <<<"${record}"
+            if [[ "${record_uuid}" == "${uuid}" ]] && (( checked <= now )); then
+                backup_state=${state}; backup_reason=${reason}; backup_time=${checked}; last_success=${success}
+            fi
+        fi
+    fi
+    printf '%sUSB-Backup%s\n' "${red}" "${reset}"
+    for record in boot backup; do
+        if [[ "${record}" == boot ]]; then
+            state=${boot_state}; reason=${boot_reason}; checked=${boot_time}
+            printf '  Stick:  '
+        else
+            state=${backup_state}; reason=${backup_reason}; checked=${backup_time}
+            printf '  Backup: '
+        fi
+        case "${state}" in ok) color=${green} ;; error|unreadable|read_only) color=${red} ;; *) color=${yellow} ;; esac
+        printf '%s%s%s' "${color}" "$(usb_status_short_text "${state}" "${reason}")" "${reset}"
+        if (( checked > 0 )); then printf ' %s| %s%s' "${dim}" "$(date -d "@${checked}" '+%d.%m. %H:%M')" "${reset}"; fi
+        printf '\n'
+    done
+    printf '  Erfolg: %s' "${dim}"
+    if (( last_success > 0 )); then date -d "@${last_success}" '+%d.%m. %H:%M' | tr -d '\n'; else printf 'unbekannt'; fi
+    printf '%s\n' "${reset}"
+}

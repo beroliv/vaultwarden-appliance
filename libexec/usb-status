@@ -17,6 +17,10 @@ case "${1:-}" in
         (( $# == 1 )) || exit 1
         usb_status_render "${INSTALL_DIR}/.backup-device" "${INSTALL_DIR}/.usb-boot-status" "${INSTALL_DIR}/.usb-backup-status"
         ;;
+    compact)
+        (( $# == 1 )) || exit 1
+        usb_status_render_compact "${INSTALL_DIR}/.backup-device" "${INSTALL_DIR}/.usb-boot-status" "${INSTALL_DIR}/.usb-backup-status"
+        ;;
     boot)
         (( $# == 1 && EUID == 0 )) || exit 1
         [[ -f "${INSTALL_DIR}/.vaultwarden-appliance" && ! -L "${INSTALL_DIR}/.vaultwarden-appliance" ]] || exit 1

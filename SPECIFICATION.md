@@ -769,13 +769,25 @@ or backup last-success time. Invalid/future/mismatched data is displayed as
 unchecked. A previous-boot presence record MUST NOT be reported as current.
 Cache records are operational state and MUST NOT change the schema-1 archive.
 
-The managed `/etc/update-motd.d/60-vaultwarden-usb` entry invokes only the helper's
-cached display mode. Login MUST NOT enumerate, mount, read from, or write to USB.
-The display shows boot observation, last USB-backup result and last success with
-explicit timestamps. A later unplug or failure cannot be detected without a
-subsequent boot/backup observation; historical OK MUST NOT be described as a
-lifetime/continuous-health guarantee. Existing PAM/SSH and unrelated MOTD entries
-MUST remain unchanged. MOTD visibility relies on the host's normal PAM MOTD setup.
+The managed `/etc/update-motd.d/60-vaultwarden-usb` entry invokes the helper's
+compact cached display mode: four lines (red title, boot observation, last
+backup result, last success). Success is green, detected/unchecked states yellow
+and errors red. `NO_COLOR` and `TERM=dumb` allow plain text. Short timestamps use
+day/month and time; full timestamped status remains available in `show` mode.
+Login MUST NOT enumerate, mount, read from, or write to USB. A later unplug or
+failure cannot be detected without a subsequent boot/backup observation;
+historical OK MUST NOT be described as a lifetime/continuous-health guarantee.
+
+The optional `beroliv/infra` generator integrates this block beside its System
+section using ANSI-aware visible widths. Narrow terminals stack it below System;
+unknown width falls back to 80 columns. It detects the optional installed helper
+without requiring appliance installation on other infrastructure hosts. The
+compatibility marker `# infra: vaultwarden-usb-column-v1` in an executable regular
+`10-infra-status` generator suppresses the separate appliance entry after a
+successful cached render. A failed render leaves an unavailable-status warning.
+The appliance installer MUST NOT rewrite infra's generator or unrelated PAM/SSH
+or MOTD files. Integration is deployed separately through the infra repository.
+MOTD visibility relies on the host's normal PAM MOTD setup.
 
 Installer/bootstrap validation and managed library/helper installation MUST
 include all new artifacts. Reruns preserve backup result records. Removal stops

@@ -359,13 +359,35 @@ It then creates one GPT partition with an exFAT filesystem labeled `VWBACKUP`.
 
 ### USB status in the login MOTD
 
-SSH logins using the system's normal PAM MOTD display show cached USB status:
+SSH logins using the system's normal PAM MOTD display show a compact cached
+USB block, with a red title, green backup success, yellow detected/unchecked
+status and red errors:
 
 ```text
-USB-Stick beim Boot: ERKANNT (keine Schreibpruefung) - <time>
-Letztes USB-Backup: OK - <time>
-Letztes erfolgreiches USB-Backup: <time>
+USB-Backup
+  Stick:  erkannt | 12.12. 10:49
+  Backup: OK | 12.12. 02:30
+  Erfolg: 12.12. 02:30
 ```
+
+On hosts using the updated `beroliv/infra` MOTD generator, this block appears to
+the right of **System** when the terminal is wide enough, or below System on
+narrow terminals. The separate appliance entry suppresses its duplicate output
+when the compatible generator is executable. Without that integration, the same
+compact block appears as its own MOTD entry. `NO_COLOR=1` or `TERM=dumb` disables
+color in the USB block.
+
+The right column requires both the appliance update and the updated infra
+`configs/10-infra-status` file. After pulling the infra repository, install only
+that MOTD generator from its checkout:
+
+```bash
+sudo install -m 755 configs/10-infra-status /etc/update-motd.d/10-infra-status
+```
+
+The appliance installer never overwrites infra's generator or changes SSH/PAM
+settings. Full timestamped status remains available through the helper's `show`
+mode; the compact display keeps timestamps to day/month and time.
 
 The boot check identifies the configured UUID and device write protection. It
 never mounts, repairs, or writes to the USB stick. The installer initializes the
