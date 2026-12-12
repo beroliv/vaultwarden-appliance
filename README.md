@@ -1,77 +1,78 @@
 # Vaultwarden Appliance
 
-Vaultwarden selbst hosten – mit **Caddy für HTTPS**, einem **Verwaltungsmenü**
-und optionalen **E-Mail-Alarmen**. Für Raspberry Pi und Debian-basierte Systeme
-im lokalen Netzwerk.
+**English** | [Deutsch](README.de.md)
 
-- **Vaultwarden:** Passwortverwaltung mit den offiziellen Vaultwarden- und Caddy-Container-Images.
-- **Menü:** Status, Updates, Backups, Wiederherstellung und Zertifikate über `vwctl`.
-- **E-Mail:** Alarme bei Problemen, Entwarnung nach Behebung und ein monatlicher Statusbericht.
-- **Backups:** täglich lokal, auf Wunsch zusätzlich auf einen USB-Stick.
+Host Vaultwarden yourself with **Caddy for HTTPS**, a **management menu**
+and optional **email alerts**. For Raspberry Pi and Debian-based systems
+on your local network.
+
+- **Vaultwarden:** password management using the official Vaultwarden and Caddy container images.
+- **Menu:** manage status, updates, backups, restore and certificates through `vwctl`.
+- **Email:** problem alerts, recovery notifications and a monthly status report.
+- **Backups:** daily local backups, with optional copies to a USB stick.
 
 ## Installation
 
-Benötigt werden Debian oder Raspberry Pi OS, ARM64 oder x86-64, mindestens
-2 GiB freier Speicher, sudo-Zugriff und ein freier TCP-Port 443.
+Requires Debian or Raspberry Pi OS, ARM64 or x86-64, at least 2 GiB of free
+storage, sudo access and an available TCP port 443.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beroliv/vaultwarden-appliance/main/bootstrap.sh | sudo bash
 ```
 
-Der Installer richtet die Appliance ein. Als Adresse kannst du
-`vaultwarden.local` über mDNS oder einen Namen aus deinem lokalen DNS wählen,
-zum Beispiel `vault.lan`. Für den DNS-Namen musst du den passenden DNS-Eintrag
-selbst anlegen. Für VPN-Zugriff wird lokales DNS empfohlen.
+Choose `vaultwarden.local` through mDNS or a name from your local DNS,
+such as `vault.lan`. For a DNS name, create the corresponding DNS record
+yourself. Local DNS is recommended for VPN access.
 
-Caddy stellt HTTPS mit einer lokalen Zertifizierungsstelle bereit. Lade das
-öffentliche Zertifikat unter `https://<dein-hostname>/ca.crt` herunter und
-vertraue ihm auf deinen Geräten. **Vorher den SHA-256-Fingerabdruck über eine
-vertrauenswürdige SSH-Verbindung mit `vwctl cert info` vergleichen.**
+Caddy provides HTTPS using a local certificate authority. Download its public
+certificate from `https://<your-hostname>/ca.crt` and trust it on your devices.
+**First compare its SHA-256 fingerprint with `vwctl cert info` over a trusted
+SSH connection.**
 
-Die Appliance ist für LAN/VPN gedacht. Öffentlicher Internetzugriff wird nicht eingerichtet.
+The appliance is intended for LAN/VPN use. Public internet access is not configured.
 
-## Verwaltung
+## Management
 
 ```bash
 vwctl
 ```
 
-Das Menü bietet Status, Start/Stopp, Container-Updates, Backups,
-Wiederherstellung, USB-Verwaltung, Zertifikate und E-Mail-Funktionen.
-Du musst dir die einzelnen Befehle nicht merken. `vwctl help` zeigt sie bei Bedarf.
+The menu covers status, start/stop, container updates, backups, restore,
+USB management, certificates and email functions. You do not need to memorize
+the individual commands. Run `vwctl help` when you need them.
 
-Zum Aktualisieren der Appliance-Skripte denselben curl-Befehl erneut ausführen.
-Bestehende Daten und die Caddy-CA bleiben erhalten. Container-Updates werden
-separat über das Menü installiert.
+Run the same curl command again to update the appliance scripts. Existing data
+and the Caddy CA are preserved. Install container updates separately through
+the menu.
 
-## E-Mail-Alarme und Monatsbericht
+## Email alerts and monthly report
 
-Die SMTP-Zugangsdaten liegen auf dem Recovery-Stick unter:
+Store your SMTP credentials on the recovery stick at:
 
 ```text
 secrets/vaultwarden-mail.conf
 ```
 
-Eine [Vorlage](examples/vaultwarden-mail.conf) mit GMX-Vorgaben liegt im Projekt.
-Der Stick trägt das Label `INFRA-RECOVERY` oder das frühere `NOVA-RECOVERY`.
+A [template](examples/vaultwarden-mail.conf) with GMX defaults is included.
+The stick must be labeled `INFRA-RECOVERY` or the earlier `NOVA-RECOVERY`.
 
-- **Stick mit vollständigen Daten:** Der Installer übernimmt die Werte automatisch.
-- **Datei fehlt:** Er legt eine leere Vorlage auf dem Stick an.
-- **Kein Stick oder unvollständige Daten:** Die Installation läuft ohne E-Mail weiter.
-  Bereits vorhandene Mail-Einstellungen bleiben erhalten.
+- **Stick with complete settings:** the installer imports them automatically.
+- **File missing:** it creates an unfilled template on the stick.
+- **No stick or incomplete settings:** installation continues without email.
+  Existing local email settings are preserved.
 
-Zugangsdaten nur für root lesbar speichern (`secrets/`: `0700`, Datei: `0600`)
-und den Stick schützen. Der Versand verwendet geprüftes TLS.
+Keep credentials readable only by root (`secrets/`: `0700`, file: `0600`)
+and protect the stick. SMTP delivery uses verified TLS.
 
-Alle 15 Minuten werden Probleme geprüft. Neue Probleme und deren Behebung
-werden gemeldet; unveränderte Probleme erzeugen keine wiederholten Mails.
+Problems are checked every 15 minutes. New problems and their resolution
+trigger notifications; unchanged problems do not generate repeated emails.
 
-Der Monatsbericht kommt am **1. um 09:00 Uhr Ortszeit**. Oben steht, ob etwas
-zu tun ist. Darunter folgen Versionen und verfügbare Updates, ein erforderlicher
-Neustart, Dienste und HTTPS-Erreichbarkeit, Speicherplatz sowie der letzte
-verifizierte lokale und USB-Backup-Erfolg einschließlich aktueller Fehler.
+The monthly report arrives on the **first day at 09:00 local time**. It starts
+with any required actions, followed by installed versions and available updates,
+required reboot indication, services and HTTPS reachability, storage space,
+and the last verified local and USB backup successes with current errors.
 
-Vorschau und Testmail findest du im Menü. Direkt geht es so:
+Report preview and test delivery are available in the menu, or directly:
 
 ```bash
 sudo vwctl mail preview
@@ -80,16 +81,16 @@ sudo vwctl mail test
 
 ## Backups
 
-Automatisch täglich um **02:30 Uhr Ortszeit** nach `/opt/vaultwarden/backups`.
-Es bleiben die letzten **7 lokalen** und optional **30 USB-Backups** erhalten.
-Der Backup-Stick mit Label `VWBACKUP` ist vom Recovery-Stick für Zugangsdaten getrennt.
-Einrichtung und Wiederherstellung sind über das Menü möglich.
+Backups run daily at **02:30 local time** into `/opt/vaultwarden/backups`.
+The newest **7 local** and optionally **30 USB backups** are retained.
+The backup stick labeled `VWBACKUP` is separate from the recovery stick used
+for credentials. Setup and restore are available through the menu.
 
-Backups enthalten sensible Passwortdaten und CA-Schlüssel und sind nicht verschlüsselt.
-Bewahre unabhängige, geschützte Kopien auf.
+Backups contain sensitive vault data and CA keys and are not encrypted.
+Keep independent, protected copies.
 
-## Weitere Informationen
+## Further information
 
-- [Ausführliche Betriebs- und Wiederherstellungsanleitung](docs/OPERATIONS.md)
-- [Technische Spezifikation](SPECIFICATION.md)
-- [Aktuelle Releases](https://github.com/beroliv/vaultwarden-appliance/releases/latest)
+- [Detailed operations and recovery guide](docs/OPERATIONS.md)
+- [Technical specification](SPECIFICATION.md)
+- [Latest releases](https://github.com/beroliv/vaultwarden-appliance/releases/latest)
