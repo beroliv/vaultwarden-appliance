@@ -16,6 +16,14 @@ fi
 # shellcheck source=/dev/null
 . "${COMMON_LIBRARY}"
 
+MOTD_LIBRARY="${SCRIPT_DIR}/lib/motd.sh"
+if [[ ! -f "${MOTD_LIBRARY}" || -L "${MOTD_LIBRARY}" ]]; then
+    printf 'Error: Required MOTD integration library is missing or unsafe.\n' >&2
+    exit 1
+fi
+. "${MOTD_LIBRARY}"
+unset MOTD_LIBRARY
+
 readonly INSTALL_DIR="/opt/vaultwarden"
 readonly APPLIANCE_MARKER="${INSTALL_DIR}/.vaultwarden-appliance"
 readonly BOOTSTRAP_SOURCE_DIR="/opt/vaultwarden-appliance-src"
@@ -31,6 +39,8 @@ readonly BACKUP_FILE="/usr/local/libexec/vaultwarden-appliance-backup"
 readonly RESTORE_FILE="/usr/local/libexec/vaultwarden-appliance-restore"
 readonly USB_STATUS_FILE="/usr/local/libexec/vaultwarden-appliance-usb-status"
 readonly USB_MOTD_FILE="/etc/update-motd.d/60-vaultwarden-usb"
+readonly USB_INFRA_MOTD_FILE="/etc/update-motd.d/10-infra-status"
+readonly USB_MOTD_BACKUP_DIRECTORY="/var/backups/vaultwarden-appliance-motd"
 readonly USB_STATUS_UNIT_FILE="/etc/systemd/system/vaultwarden-appliance-usb-status.service"
 readonly USB_STATUS_UNIT="vaultwarden-appliance-usb-status.service"
 readonly MDNS_WRAPPER_FILE="/usr/local/libexec/vaultwarden-appliance-mdns"
@@ -59,6 +69,7 @@ readonly -a INSTALLED_FILES=(
     "${BACKUP_TIMER_FILE}|# Vaultwarden Appliance automatic backup"
 )
 readonly -a INSTALLED_LIBRARIES=(
+    "${LIBRARY_DIR}/motd.sh|# Vaultwarden Appliance MOTD integration"
     "${LIBRARY_DIR}/usb-status.sh|# Vaultwarden Appliance cached USB status (never source persisted state)."
     "${LIBRARY_DIR}/common.sh|command_exists() {"
     "${LIBRARY_DIR}/network.sh|detect_ipv4_address() {"
@@ -478,7 +489,7 @@ remove_validate_systemd_units() {
 remove_require_runtime() {
     local command
 
-    for command in docker systemctl flock stat readlink grep rm rmdir; do
+    for command in docker systemctl flock stat readlink grep rm rmdir awk bash mktemp cmp cp mv cat install; do
         command_exists "${command}" || {
             remove_error "Required removal command '${command}' is unavailable."
             return 1
@@ -697,6 +708,8 @@ remove_owned_file() {
 }
 
 remove_installed_files() {
+    usb_motd_integrate "${USB_INFRA_MOTD_FILE}" "${USB_MOTD_BACKUP_DIRECTORY}" remove ||
+        remove_record_error "Unable to remove the owned USB MOTD fragment; infra generator preserved."
     local entry
     local marker
     local path

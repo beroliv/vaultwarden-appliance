@@ -4,6 +4,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "${ROOT}/lib/common.sh"
 source "${ROOT}/lib/storage.sh"
 source "${ROOT}/lib/usb-status.sh"
+source "${ROOT}/lib/motd.sh"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf -- "${TEST_DIR}"' EXIT
 # Exercise the real installer function against redirected temporary targets.
@@ -14,12 +15,13 @@ USB_STATUS_UNIT_SOURCE=${ROOT}/systemd/vaultwarden-appliance-usb-status.service
 USB_STATUS_TARGET=${TEST_DIR}/helpers/usb-status
 USB_MOTD_DIRECTORY=${TEST_DIR}/motd
 USB_MOTD_TARGET=${USB_MOTD_DIRECTORY}/60-vaultwarden-usb
+USB_MOTD_BACKUP_DIRECTORY=${TEST_DIR}/motd-backups
 USB_STATUS_UNIT_FILE=${TEST_DIR}/units/usb-status.service
 USB_STATUS_UNIT=vaultwarden-appliance-usb-status.service
 mkdir -m 0755 "${TEST_DIR}/helpers" "${TEST_DIR}/units" "${USB_MOTD_DIRECTORY}"
 printf 'Existing login message\n' >"${USB_MOTD_DIRECTORY}/10-existing"
 stat() { if [[ "$1 $2" == '-c %u' ]]; then echo 0; else command stat "$@"; fi; }
-section() { :; }; ok() { :; }; error() { echo "$*" >&2; }
+section() { :; }; ok() { :; }; info() { :; }; error() { echo "$*" >&2; }
 FAIL_ENABLE=false
 systemctl() { echo "$*" >>"${TEST_DIR}/systemctl"; [[ "${FAIL_ENABLE}" == false || "$1" != enable ]]; }
 timeout() {
@@ -35,6 +37,22 @@ install_usb_status
 [[ $(wc -l <"${TEST_DIR}/initializations") == 2 ]]
 [[ $(cat "${USB_MOTD_DIRECTORY}/10-existing") == 'Existing login message' ]]
 printf 'PASS: rerun is idempotent and preserves existing MOTD content\n'
+cat >"${USB_MOTD_DIRECTORY}/10-infra-status" <<'INFRA'
+#!/bin/bash
+# Raspberry Infrastructure Node
+echo 'Reboot: not required'
+# ---------- docker ----------
+echo 'Docker: keep existing details'
+INFRA
+chmod 0755 "${USB_MOTD_DIRECTORY}/10-infra-status"
+cp "${USB_MOTD_DIRECTORY}/10-infra-status" "${TEST_DIR}/original-infra"
+install_usb_status
+grep -Fxq '# BEGIN VAULTWARDEN APPLIANCE USB MOTD' "${USB_MOTD_DIRECTORY}/10-infra-status"
+awk '/^# BEGIN VAULTWARDEN APPLIANCE USB MOTD$/ {inside=1} !inside {print} /^# END VAULTWARDEN APPLIANCE USB MOTD$/ {inside=0}' "${USB_MOTD_DIRECTORY}/10-infra-status" >"${TEST_DIR}/infra-without-usb"
+cmp -s "${TEST_DIR}/original-infra" "${TEST_DIR}/infra-without-usb"
+install_usb_status
+[[ $(grep -Fxc '# BEGIN VAULTWARDEN APPLIANCE USB MOTD' "${USB_MOTD_DIRECTORY}/10-infra-status") == 1 ]]
+printf 'PASS: normal installer automatically integrates USB before Docker and preserves live infra code\n'
 printf 'Foreign content\n' >"${USB_MOTD_TARGET}"
 if install_usb_status >/dev/null 2>&1; then exit 1; fi
 [[ $(cat "${USB_MOTD_TARGET}") == 'Foreign content' ]]

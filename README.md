@@ -370,31 +370,35 @@ USB-Backup
   Erfolg: 12.12. 02:30
 ```
 
-On hosts using the updated `beroliv/infra` MOTD generator, this block appears in
-its own section directly before **Docker**, after **Services**. The separate
+When a supported infra MOTD generator is present, the appliance installer places
+this block directly before **Docker**, after **Services**. The separate
 appliance entry suppresses its duplicate output
 when the compatible generator is executable. Without that integration, the same
 compact block appears as its own MOTD entry. `NO_COLOR=1` or `TERM=dumb` disables
 color in the USB block.
 
-This placement requires both the appliance update and the updated infra
-MOTD integration. After pulling the infra repository, run its targeted updater
-from that checkout:
+The normal appliance source update and installer rerun handle this integration;
+no separate infra checkout, private-repository access or infra update is needed:
 
 ```bash
-sudo bash deploy/update-usb-motd.sh
+cd /opt/vaultwarden-appliance-src
+sudo git pull --ff-only origin main
+sudo ./install.sh
 ```
 
-It backs up the installed generator under `/var/backups/infra-motd/`, inserts
-only the USB block before Docker, validates Bash syntax and replaces the file
-atomically. Existing Reboot/RAM/service/Docker display variants are retained;
-a repeated run does not duplicate the section. Unsafe or ambiguous targets are
-refused. Replacing the whole generator with the repository template is not
-necessary.
+When the existing `10-infra-status` generator is recognized, the installer backs
+it up under `/var/backups/vaultwarden-appliance-motd/`, inserts only the marked
+USB block before Docker, validates Bash syntax and replaces the file atomically.
+Existing Reboot/RAM/service/Docker display variants are retained. Reruns do not
+duplicate the section. Unsafe or ambiguous targets and modified integration
+fragments are refused. Other MOTD/PAM/SSH settings and the infra repository remain
+unchanged. Hosts without a recognized infra generator use the standalone block.
 
-The appliance installer never overwrites infra's generator or changes SSH/PAM
-settings. Full timestamped status remains available through the helper's `show`
-mode; the compact display keeps timestamps to day/month and time.
+On removal, only an intact appliance-owned fragment is removed from the
+existing generator; a compatible independently installed infra block is retained.
+MOTD migration backups remain available for recovery. Full timestamped status
+remains available through the helper's `show` mode; compact timestamps use
+day/month and time.
 
 The boot check identifies the configured UUID and device write protection. It
 never mounts, repairs, or writes to the USB stick. The installer initializes the

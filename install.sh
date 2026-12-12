@@ -9,7 +9,7 @@ readonly SCRIPT_DIR
 readonly LIB_SOURCE_DIR="${SCRIPT_DIR}/lib"
 readonly LIB_TARGET_DIR="/usr/local/lib/vaultwarden-appliance"
 
-for library in common network docker caddy mdns storage usb-status; do
+for library in common network docker caddy mdns storage usb-status motd; do
     library_path="${LIB_SOURCE_DIR}/${library}.sh"
     if [[ ! -f "${library_path}" || -L "${library_path}" ]]; then
         printf '[FAIL] Required installer library is missing or unsafe: %s\n' "${library_path}" >&2
@@ -46,6 +46,7 @@ readonly USB_STATUS_TARGET="/usr/local/libexec/vaultwarden-appliance-usb-status"
 readonly USB_MOTD_SOURCE="${SCRIPT_DIR}/libexec/usb-motd"
 readonly USB_MOTD_DIRECTORY="/etc/update-motd.d"
 readonly USB_MOTD_TARGET="${USB_MOTD_DIRECTORY}/60-vaultwarden-usb"
+readonly USB_MOTD_BACKUP_DIRECTORY="/var/backups/vaultwarden-appliance-motd"
 readonly USB_STATUS_UNIT_SOURCE="${SCRIPT_DIR}/systemd/vaultwarden-appliance-usb-status.service"
 readonly USB_STATUS_UNIT_FILE="/etc/systemd/system/vaultwarden-appliance-usb-status.service"
 readonly USB_STATUS_UNIT="vaultwarden-appliance-usb-status.service"
@@ -1794,7 +1795,7 @@ install_vwctl() {
         return 1
     fi
     install -d -m 0755 "${LIB_TARGET_DIR}"
-    for library in common network docker caddy mdns storage usb-status; do
+    for library in common network docker caddy mdns storage usb-status motd; do
         source_library="${LIB_SOURCE_DIR}/${library}.sh"
         target_library="${LIB_TARGET_DIR}/${library}.sh"
         if [[ ! -f "${source_library}" || -L "${source_library}" ]]; then
@@ -1859,7 +1860,7 @@ install_vwctl() {
 }
 
 install_usb_status() {
-    local entry source target marker directory
+    local entry source target marker directory result
     section "USB backup status in MOTD"
     for directory in "${USB_MOTD_DIRECTORY}"; do
         if [[ -e "${directory}" || -L "${directory}" ]]; then
@@ -1896,6 +1897,17 @@ install_usb_status() {
     timeout 30 "${USB_STATUS_TARGET}" boot || {
         error "Unable to initialize cached USB boot status."; return 1;
     }
+    if usb_motd_integrate "${USB_MOTD_DIRECTORY}/10-infra-status" "${USB_MOTD_BACKUP_DIRECTORY}"; then
+        ok "USB status is integrated before Docker in the existing infra MOTD."
+    else
+        result=$?
+        if (( result == 2 )); then
+            info "No supported infra MOTD found; using the standalone compact USB block."
+        else
+            error "Unable to integrate the USB MOTD safely; the existing generator was preserved."
+            return 1
+        fi
+    fi
     ok "MOTD reads cached USB boot/backup status; no mail or periodic USB probes."
 }
 

@@ -778,25 +778,35 @@ Login MUST NOT enumerate, mount, read from, or write to USB. A later unplug or
 failure cannot be detected without a subsequent boot/backup observation;
 historical OK MUST NOT be described as a lifetime/continuous-health guarantee.
 
-The optional `beroliv/infra` generator renders this block directly before its
-Docker section, after Services. It detects the optional installed helper
-without requiring appliance installation on other infrastructure hosts. The
-compatibility marker `# infra: vaultwarden-usb-column-v1` in an executable regular
-`10-infra-status` generator suppresses the separate appliance entry after a
-successful cached render. A failed render leaves an unavailable-status warning.
-The appliance installer MUST NOT rewrite infra's generator or unrelated PAM/SSH
-or MOTD files. Integration is deployed separately through the infra repository. Its targeted
-`deploy/update-usb-motd.sh` updater preserves the installed generator outside the
-inserted block, creates a backup, validates syntax and atomically replaces the
-file. It refuses unsafe/ambiguous files or conflicting existing USB integration;
-reruns are idempotent. This avoids overwriting live display variants with an
-older generic repository template.
-MOTD visibility relies on the host's normal PAM MOTD setup.
+The existing `beroliv/infra` generator renders this block directly before its
+Docker section, after Services. The normal appliance installer/rerun MUST handle
+this integration without a separate infra checkout, pull or credentials. The
+appliance bundles its own fragment and migration library. It recognizes the
+root-owned regular executable `10-infra-status` by its existing infrastructure
+header and unique Docker anchor. Only the marked USB block is inserted; all
+other live display code is preserved. The original is backed up under
+`/var/backups/vaultwarden-appliance-motd/`; Bash syntax is validated before an
+atomic replacement that retains executable permissions and checks for concurrent
+content changes. Reruns MUST NOT duplicate the block. Absent/unrecognized
+generators use the standalone entry. Unsafe/ambiguous targets or modified owned
+fragments fail closed. Already compatible, independently installed infra blocks
+are validated and left unchanged rather than adopted.
+
+The compatibility marker `# infra: vaultwarden-usb-column-v1` suppresses the
+separate appliance entry after a successful cached render; a failed render
+leaves an unavailable-status warning. The new owned block is bounded by
+`# BEGIN VAULTWARDEN APPLIANCE USB MOTD` and its matching END marker. Removal
+strips only an intact matching owned fragment, backing up the live generator;
+it MUST NOT delete or replace the entire infra MOTD or remove independently
+installed integrations. Modified fragments are preserved and reported as an
+error. Migration backups remain available. Other PAM/SSH/MOTD files and the
+infra repository MUST remain unchanged. MOTD visibility relies on normal PAM
+MOTD configuration.
 
 Installer/bootstrap validation and managed library/helper installation MUST
 include all new artifacts. Reruns preserve backup result records. Removal stops
 and disables only the managed USB boot-status unit and removes the owned helper,
-MOTD entry, library and unit; caches leave with the installation tree. Foreign
+MOTD entry, libraries and unit; caches leave with the installation tree. Foreign
 replacement files are refused, and unrelated login messages remain.
 
 ### Browser Root CA distribution
@@ -1065,7 +1075,11 @@ and backup history, missing/read-only/unsafe media, backup failures and signals,
 no USB accesses in display mode, fresh install/rerun/refused foreign files and
 owned-file removal (`tests/usb-status.sh`, `tests/usb-backup-status.sh`, and
 `tests/usb-status-lifecycle.sh`). Hardware/systemd/PAM operations use fixtures;
-actual boot/login/USB fault validation on Nova remains pending. The current
+actual boot/login/USB fault validation on Nova remains pending. The installer
+integration/migration checks (`tests/usb-motd-integration.sh`) additionally cover
+preserved live display content, backups, idempotent updates/removal, standalone
+fallback, independently installed blocks, syntax errors and modified fragments.
+The current
 implementation does not bump the released version or modify its existing tag.
 
 Manual Docker image cleanup has offline checks (`bash tests/cleanup.sh`)
