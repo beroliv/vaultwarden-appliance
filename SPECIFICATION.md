@@ -1225,3 +1225,57 @@ rejected without remounting. Only mounts created by the check are unmounted.
 Backups, retention, live databases, containers and backup-device configuration
 are never modified. Temporary extracted copies and listings are removed on
 completion or interruption; a failed unmount preserves staging for recovery.
+
+## 23. Optional mail notifications
+
+The optional mail module extends the earlier USB-MOTD feature; the restrictions
+on mail, polling and USB writes in that feature continue to apply to MOTD/boot
+status collection itself. Mail runs in separate explicit systemd units and MUST
+NOT be invoked by login/MOTD, or perform SMTP as part of a backup.
+
+The standard installer/bootstrap MUST install the module without a separate
+repository, bootstrap URL or interactive email prompt. A single non-system USB
+disk labeled INFRA-RECOVERY or legacy NOVA-RECOVERY supplies
+`secrets/vaultwarden-mail.conf`. Valid complete settings are imported
+automatically into root-only `/opt/vaultwarden/.mail.conf`. Missing files receive
+an unfilled template on a writable stick. Missing/unusable media, invalid or
+incomplete values and optional setup errors MUST NOT block appliance installation
+or replace existing settings. Multiple candidate media MUST NOT be guessed.
+Recovery access MUST NOT partition, format, erase or change existing mount options;
+only an installer-created temporary mount may be unmounted by this module.
+Failed unmount MUST preserve the mountpoint and all media contents.
+
+Config MUST be parsed strictly as data, never executed, and preserve literal
+password characters. Unknown/duplicate keys, header/control injection, invalid
+addresses, unencrypted SMTP, unsafe file types, symlinks and permissive secret
+permissions MUST be rejected. Credentials MUST NOT be printed or copied into
+reports, SMTP diagnostics, the source repository or appliance backup archives.
+TLS MUST verify the SMTP server's certificate.
+
+A monthly report on day 1 at 09:00 local time MUST provide a concrete action
+summary followed by service state/local HTTPS reachability, installed component
+versions, update availability, Debian reboot-required flag, disk usage/free space,
+last verified local and USB backup successes, attempts/errors, configured USB
+presence, known USB free space and backup-timer state. Unknown checks MUST NOT be
+presented as healthy. Existing archive existence MUST NOT be treated as a new
+verification. USB presence MUST NOT imply media integrity. Replacement advice
+MUST distinguish missing media, low capacity and recurring I/O/checksum errors.
+USB free space may be captured during the existing safe backup mount and shown
+with its timestamp; mail checks MUST NOT mount backup media themselves.
+
+Checks run every 15 minutes after an initial five-minute boot delay; remote image
+and appliance version checks are cached for at most 24 hours. Problems are keyed
+by stable categories: a transition to a problem sends an alert, clearance sends a
+recovery message, and unchanged problems MUST NOT send repeated mail. Notification
+state advances only after SMTP acceptance, so failed delivery is retried. An
+unavailable check MUST NOT clear an earlier problem for that component. Monthly
+reports MUST catch up after downtime, retry failed sends hourly, and deduplicate
+successful delivery per calendar month independently of alert state.
+
+No full availability history is required. No reboot, update or disk maintenance
+is applied automatically. No external monitoring service is configured. Optional
+`sudo vwctl mail status|preview|test` commands and corresponding menu actions MUST
+show configuration state, preview a report without delivery, or send a test report.
+Uninstallation MUST stop and remove owned mail units/helper and local state while
+preserving recovery media. Recovery credentials are reprovisioned by the installer
+from the stick after a restore; backup schema is unchanged.

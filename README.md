@@ -4,6 +4,9 @@ A LAN-only Vaultwarden appliance for Debian and Raspberry Pi OS using Docker,
 Caddy HTTPS, optional mDNS or existing local DNS, simple `vwctl` management,
 verified local-first backups, and an appliance-format restore workflow.
 
+Version 1.2.0 adds optional recovery-stick SMTP provisioning, actionable
+email alerts and a monthly status report; see **Optional email alerts and monthly report**.
+
 Version 1.1.0 adds **USB backup status in the login MOTD**. A compact English
 block above Docker shows current stick detection, last seen time and the last
 successful USB backup. Detected sticks are green; missing or uncertain states
@@ -817,3 +820,86 @@ rejected without remounting. Only mounts created by the check are unmounted.
 Backups, retention, live databases, containers and backup-device configuration
 are never modified. Temporary extracted copies and listings are removed on
 completion or interruption; a failed unmount preserves staging for recovery.
+
+## Optional email alerts and monthly report
+
+Email is an optional appliance module, installed by the same installer and curl
+bootstrap. It uses the existing recovery-stick convention: a **USB disk** labeled
+`INFRA-RECOVERY` (also accepts the earlier `NOVA-RECOVERY` label), with settings at
+`secrets/vaultwarden-mail.conf`. This recovery medium is distinct from the
+`VWBACKUP` backup filesystem. No new download, import command or interactive mail
+question is required.
+
+During installation or an installer rerun:
+
+- A single connected recovery stick with complete, valid mail settings is
+  imported automatically into `/opt/vaultwarden/.mail.conf` (root:root, `0600`).
+- If the file is missing, the installer creates an unfilled template on the
+  stick. The public template is also in `examples/vaultwarden-mail.conf`.
+- An absent stick, incomplete/invalid settings, ambiguous media, an unwritable
+  stick or unavailable optional dependencies never block appliance installation.
+  Existing local mail settings are preserved when no valid replacement is found.
+- Only an unambiguous, non-system USB disk with a recovery label is used. Existing
+  mounts are reused; otherwise a temporary mount uses `nodev,nosuid,noexec` and is
+  unmounted afterwards. No partitioning, formatting or disk erasure occurs.
+
+Configuration is a strict data format, **never sourced as shell code**. Do not
+quote values. Passwords may contain literal spaces, `=`, `#`, `$` and other
+printable characters. The `secrets/` directory must be root-owned with mode `0700`,
+and its mail file root-owned with mode `0600`. Keep the recovery stick secure:
+these credentials are stored in plaintext. Prefer a dedicated SMTP app password.
+SMTP requires verified TLS (`starttls` or `tls`); plaintext SMTP is unsupported.
+The template defaults to GMX's `mail.gmx.net`, port `587`, STARTTLS; fill in the
+full GMX address (including `@gmx.ch` when applicable), password, sender and
+recipient. `MAIL_ALERTS` and `MAIL_MONTHLY_REPORT` independently accept `yes`/`no`.
+
+The report starts with **“Keine Aktion nötig”** or a concrete action list, then
+shows all of the following:
+
+- Installed appliance, Vaultwarden and Caddy versions and available appliance /
+  container updates. Remote version checks are cached for at most 24 hours.
+  Failed checks are reported as unknown, not as “up to date”.
+- A required reboot when Debian signals `/run/reboot-required`.
+- Vaultwarden/Caddy container state and a local `/alive` HTTPS probe with the
+  exported Caddy CA explicitly trusted. This does not test a remote LAN/VPN client.
+- Disk utilization and free space; action is required at 90% utilization or less
+  than 1 GiB free on `/` or the appliance filesystem.
+- Last verified local backup success, latest attempt, overall backup result and
+  daily backup-timer state. Local success tracking begins with the next backup
+  after installing the module; old archive existence alone is not called verified.
+- Configured USB presence, last verified USB success, last USB result/reason and
+  free space when available. Unmounted sticks are never mounted by mail checks:
+  the free-space value from the most recent backup is shown with its timestamp.
+  Missing history and backups older than 36 hours require attention. Reconnecting
+  a stick does not clear a failed copy; media replacement is suggested only as a
+  response to recurring media errors, not mere absence.
+
+Checks run every 15 minutes, initially five minutes after boot. An alert is sent
+for newly observed problem categories; a recovery message is sent when they
+clear. Unchanged problems produce no repeated emails. Failed delivery leaves the
+notification pending for the next check. Updates, reboot and storage maintenance
+are recommendations only; the module does not apply them automatically.
+
+The monthly report runs on the **first day at 09:00 local system time**. The timer
+catches up after downtime. Failed monthly deliveries retry hourly; successful
+monthly reports are deduplicated per calendar month. This is a snapshot with
+backup history, not a month-long availability statistic.
+
+```bash
+sudo vwctl mail status
+sudo vwctl mail preview
+sudo vwctl mail test
+```
+
+These operations also appear in the `vwctl` menu. `preview` gathers the report
+without sending it; `test` sends it to the configured recipient. Installation does
+not send a test email automatically. An enabled timer may send a real alert once
+it detects an actionable condition. No SMTP credentials are printed in commands,
+reports or SMTP errors. SMTP failures cannot change backup success: the backup
+only records a small local outcome file and performs no email/network work.
+An entirely offline or powered-off appliance cannot send its own alerts.
+
+Mail settings and notification state are kept outside backup archives; after a
+restore, rerun the installer with the recovery stick connected to provision mail
+again. Removing the appliance stops/removes its mail timers and helper, deletes
+local mail settings with the appliance directory, and preserves the recovery stick.

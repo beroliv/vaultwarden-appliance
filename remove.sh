@@ -55,6 +55,12 @@ readonly BACKUP_TIMER="vaultwarden-appliance-backup.timer"
 readonly CONFIRMATION_TEXT="REMOVE VAULTWARDEN"
 
 readonly -a INSTALLED_FILES=(
+    "/usr/local/libexec/vaultwarden-appliance-mail|# Vaultwarden Appliance optional mail"
+    "/etc/systemd/system/vaultwarden-appliance-mail-check.service|# Vaultwarden Appliance optional mail"
+    "/etc/systemd/system/vaultwarden-appliance-mail-check.timer|# Vaultwarden Appliance optional mail"
+    "/etc/systemd/system/vaultwarden-appliance-mail-monthly.service|# Vaultwarden Appliance optional mail"
+    "/etc/systemd/system/vaultwarden-appliance-mail-monthly.timer|# Vaultwarden Appliance optional mail"
+
     "${USB_STATUS_FILE}|# Vaultwarden Appliance USB status helper"
     "${USB_MOTD_FILE}|# Vaultwarden Appliance USB MOTD"
     "${USB_STATUS_UNIT_FILE}|# Vaultwarden Appliance USB boot status"
@@ -69,6 +75,7 @@ readonly -a INSTALLED_FILES=(
     "${BACKUP_TIMER_FILE}|# Vaultwarden Appliance automatic backup"
 )
 readonly -a INSTALLED_LIBRARIES=(
+    "${LIBRARY_DIR}/mail.sh|# Vaultwarden Appliance optional mail installer"
     "${LIBRARY_DIR}/motd.sh|# Vaultwarden Appliance MOTD integration"
     "${LIBRARY_DIR}/usb-status.sh|# Vaultwarden Appliance cached USB status (never source persisted state)."
     "${LIBRARY_DIR}/common.sh|command_exists() {"
@@ -79,6 +86,11 @@ readonly -a INSTALLED_LIBRARIES=(
     "${LIBRARY_DIR}/storage.sh|storage_collect_topology() {"
 )
 readonly -a SYSTEMD_UNITS=(
+    "vaultwarden-appliance-mail-check.service|/etc/systemd/system/vaultwarden-appliance-mail-check.service|# Vaultwarden Appliance optional mail"
+    "vaultwarden-appliance-mail-check.timer|/etc/systemd/system/vaultwarden-appliance-mail-check.timer|# Vaultwarden Appliance optional mail"
+    "vaultwarden-appliance-mail-monthly.service|/etc/systemd/system/vaultwarden-appliance-mail-monthly.service|# Vaultwarden Appliance optional mail"
+    "vaultwarden-appliance-mail-monthly.timer|/etc/systemd/system/vaultwarden-appliance-mail-monthly.timer|# Vaultwarden Appliance optional mail"
+
     "${USB_STATUS_UNIT}|${USB_STATUS_UNIT_FILE}|# Vaultwarden Appliance USB boot status"
     "${MDNS_SERVICE}|${MDNS_SERVICE_FILE}|# Vaultwarden Appliance mDNS"
     "${BACKUP_SERVICE}|${BACKUP_SERVICE_FILE}|# Vaultwarden Appliance automatic backup"
@@ -622,6 +634,12 @@ remove_stop_unit() {
 }
 
 remove_stop_services() {
+    local unit
+    for unit in vaultwarden-appliance-mail-check.timer vaultwarden-appliance-mail-monthly.timer \
+                vaultwarden-appliance-mail-check.service vaultwarden-appliance-mail-monthly.service; do
+        remove_stop_disable_unit "${unit}" "Optional email unit" || \
+            remove_record_error "Unable to stop and disable ${unit}."
+    done
     remove_stop_disable_unit "${USB_STATUS_UNIT}" "USB boot-status service" || \
         remove_record_error "Unable to stop and disable ${USB_STATUS_UNIT}."
     remove_stop_disable_unit "${BACKUP_TIMER}" "Automatic-backup timer" ||
@@ -633,6 +651,11 @@ remove_stop_services() {
 }
 
 remove_services_are_stopped() {
+    local unit
+    for unit in vaultwarden-appliance-mail-check.timer vaultwarden-appliance-mail-monthly.timer \
+                vaultwarden-appliance-mail-check.service vaultwarden-appliance-mail-monthly.service; do
+        remove_unit_is_inactive "${unit}" || return 1
+    done
     remove_unit_is_inactive "${USB_STATUS_UNIT}" &&
     remove_unit_is_inactive "${BACKUP_TIMER}" &&
         remove_unit_is_inactive "${BACKUP_SERVICE}" &&

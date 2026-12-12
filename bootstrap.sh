@@ -234,6 +234,11 @@ validate_project_files() {
     local -a required_files=(
         install.sh remove.sh vwctl mdns-publisher VERSION
         lib/common.sh lib/network.sh lib/docker.sh lib/caddy.sh lib/mdns.sh lib/storage.sh lib/usb-status.sh lib/motd.sh
+        lib/mail.sh libexec/mail examples/vaultwarden-mail.conf
+        systemd/vaultwarden-appliance-mail-check.service
+        systemd/vaultwarden-appliance-mail-check.timer
+        systemd/vaultwarden-appliance-mail-monthly.service
+        systemd/vaultwarden-appliance-mail-monthly.timer
         libexec/backup libexec/restore libexec/usb-setup libexec/usb-status libexec/usb-motd
         systemd/vaultwarden-appliance-backup.service
         systemd/vaultwarden-appliance-backup.timer

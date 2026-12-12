@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+# Vaultwarden Appliance optional mail
+"""Optional SMTP notifications. Stdlib only; configuration is never executed."""
+import argparse
+import contextlib
+import datetime as dt
+import email.utils
+from email.message import EmailMessage
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import smtplib
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = Path('/opt/vaultwarden')
+CONFIG_NAME = '.mail.conf'
+RECOVERY_NAME = 'vaultwarden-mail.conf'
+LABELS = {'INFRA-RECOVERY', 'NOVA-RECOVERY'}
+REBOOT_REQUIRED = Path('/run/reboot-required')
+VERSION_URL = 'https://raw.githubusercontent.com/beroliv/vaultwarden-appliance/main/VERSION'
+KEYS = {'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURITY', 'SMTP_USER', 'SMTP_PASSWORD',
+        'MAIL_FROM', 'MAIL_TO', 'MAIL_ALERTS', 'MAIL_MONTHLY_REPORT'}
+TEMPLATE = '''# Vaultwarden Appliance mail configuration (data, never shell code)
+# Fill in values after = without quotes; protect this file (root:root, 0600).
+SMTP_HOST=mail.gmx.net
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USER=
+SMTP_PASSWORD=
+MAIL_FROM=
+MAIL_TO=
+MAIL_ALERTS=yes
+MAIL_MONTHLY_REPORT=yes
+'''
+
+
+class MailError(Exception):
+    """Messages never include input values or SMTP server responses."""
+
+
+def read_file(path, private=False):
+    """Bounded, no symlinks, no FIFOs/devices; secrets must be root-only."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as file:
+        meta = os.fstat(file.fileno())
+        mask = 0o077 if private else 0o022
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & mask:
+            raise MailError('Unsichere Dateirechte.')
+        data = file.read(65537)
+        if len(data) > 65536:
+            raise MailError('Konfigurationsdatei zu gross.')
+        return data.decode('utf-8')
+
+
+def parse_config(text):
+    result = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        key, sep, value = line.partition('=')
+        if not sep or key not in KEYS or key in result:
+            raise MailError('Ungueltige Mail-Konfiguration.')
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise MailError('Ungueltige Zeichen in Mail-Konfiguration.')
+        result[key] = value
+    if any(not result.get(key) for key in KEYS):
+        raise MailError('Mail-Konfiguration unvollstaendig; E-Mail bleibt deaktiviert.')
+    if not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?', result['SMTP_HOST']):
+        raise MailError('Ungueltiger SMTP-Hostname.')
+    if not result['SMTP_PORT'].isdigit() or not 1 <= int(result['SMTP_PORT']) <= 65535:
+        raise MailError('Ungueltiger SMTP-Port.')
+    if result['SMTP_SECURITY'] not in ('starttls', 'tls'):
+        raise MailError('SMTP benoetigt starttls oder tls.')
+    for key in ('MAIL_FROM', 'MAIL_TO'):
+        if not re.fullmatch(r'[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+', result[key]):
+            raise MailError('Ungueltige Mail-Adresse.')
+    for key in ('MAIL_ALERTS', 'MAIL_MONTHLY_REPORT'):
+        if result[key] not in ('yes', 'no'):
+            raise MailError('Mail-Schalter benoetigen yes oder no.')
+    return result
+
+
+def atomic_write(path, text):
+    # Parent is appliance-owned, not writable by ordinary users.
+    meta = path.parent.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+        raise MailError('Unsicheres Konfigurationsverzeichnis.')
+    if path.is_symlink():
+        raise MailError('Symbolische Links sind nicht erlaubt.')
+    fd, name = tempfile.mkstemp(prefix='.mail-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as file:
+            os.fchmod(file.fileno(), 0o600)
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def read_json(path):
+    try:
+        value = json.loads(read_file(path, private=True))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, MailError):
+        return {}
+
+
+def write_json(path, value):
+    atomic_write(path, json.dumps(value, ensure_ascii=False) + '\n')
+
+
+def run(args, timeout=20):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=timeout,
+                                env={**os.environ, 'LC_ALL': 'C', 'NO_COLOR': '1'})
+        return result.returncode, result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return 1, ''
+
+
+def nodes(items):
+    for item in items:
+        yield item
+        yield from nodes(item.get('children', []))
+
+
+def inventory():
+    code, output = run(['lsblk', '--json', '--paths', '--output',
+                        'NAME,TYPE,TRAN,LABEL,UUID,FSTYPE,RO,MOUNTPOINTS'])
+    if code:
+        raise MailError('USB-Erkennung fehlgeschlagen.')
+    try:
+        return json.loads(output)['blockdevices']
+    except (ValueError, KeyError, TypeError):
+        raise MailError('USB-Erkennung fehlgeschlagen.') from None
+
+
+@contextlib.contextmanager
+def recovery_stick():
+    """Same recovery labels and secrets/ layout; never guess a device name."""
+    candidates = []
+    for disk in inventory():
+        # A recovery medium is a USB disk, never an internal system disk.
+        entries = list(nodes([disk]))
+        if disk.get('tran') != 'usb' or disk.get('type') != 'disk':
+            continue
+        if any(m in ('/', '/boot', '/boot/efi', '/boot/firmware')
+               for node in entries for m in (node.get('mountpoints') or [])):
+            continue
+        candidates.extend(node for node in entries if node.get('label') in LABELS)
+    if not candidates:
+        yield None
+        return
+    if len(candidates) != 1:
+        raise MailError('Mehrere Recovery-Medien gefunden; Mail-Import uebersprungen.')
+    device = candidates[0]
+    mounts = [m for m in (device.get('mountpoints') or []) if m]
+    if len(mounts) > 1:
+        raise MailError('Recovery-Medium ist mehrfach gemountet; Import uebersprungen.')
+    if mounts:
+        yield Path(mounts[0])
+        return
+    # Never touch existing mounts or their options. Unmount only our own mount.
+    mount = tempfile.mkdtemp(prefix='vaultwarden-mail-', dir='/run')
+    mounted = False
+    try:
+        options = 'ro,nodev,nosuid,noexec' if device.get('ro') else 'nodev,nosuid,noexec'
+        code, _ = run(['mount', '-o', options, '--', device['name'], mount])
+        if code:
+            raise MailError('Recovery-Medium konnte nicht gemountet werden.')
+        mounted = True
+        yield Path(mount)
+    finally:
+        if mounted:
+            code, _ = run(['umount', '--', mount])
+            if code:
+                # Retain the mountpoint; never recursively delete mounted contents.
+                raise MailError('Recovery-Medium konnte nicht ausgehaengt werden.')
+        os.rmdir(mount)
+
+
+def install_config():
+    try:
+        with recovery_stick() as mount:
+            if mount is None:
+                print('Kein Recovery-Stick: bestehende Mail-Einstellungen bleiben erhalten.')
+                return
+            directory = mount / 'secrets'
+            if directory.is_symlink():
+                raise MailError('Unsicheres secrets-Verzeichnis; Import uebersprungen.')
+            if not directory.exists():
+                directory.mkdir(mode=0o700)
+            meta = directory.lstat()
+            if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o077:
+                raise MailError('Unsichere Rechte am secrets-Verzeichnis.')
+            source = directory / RECOVERY_NAME
+            if not source.exists() and not source.is_symlink():
+                # Exclusive creation: never overwrite an existing or dangling file.
+                fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, 'w') as file:
+                    file.write(TEMPLATE)
+                    file.flush()
+                    os.fsync(file.fileno())
+                print('Leere Mail-Vorlage unter secrets/vaultwarden-mail.conf angelegt.')
+                return
+            text = read_file(source, private=True)
+            parse_config(text)
+            atomic_write(ROOT / CONFIG_NAME, text)
+            print('Mail-Konfiguration automatisch vom Recovery-Stick uebernommen.')
+    except (MailError, OSError, ValueError) as error:
+        # Generic OSError only: filenames/server replies might contain private data.
+        print(str(error) if isinstance(error, MailError) else
+              'Recovery-Mail-Import nicht moeglich; bestehende Einstellungen bleiben erhalten.')
+
+
+def send(config, subject, body):
+    message = EmailMessage()
+    message['From'] = config['MAIL_FROM']
+    message['To'] = config['MAIL_TO']
+    message['Subject'] = subject
+    message['Date'] = email.utils.formatdate(localtime=True)
+    message['Message-ID'] = email.utils.make_msgid()
+    message.set_content(body)
+    context = ssl.create_default_context()
+    kind = smtplib.SMTP_SSL if config['SMTP_SECURITY'] == 'tls' else smtplib.SMTP
+    kwargs = {'host': config['SMTP_HOST'], 'port': int(config['SMTP_PORT']), 'timeout': 20}
+    if kind is smtplib.SMTP_SSL:
+        kwargs['context'] = context
+    with kind(**kwargs) as smtp:
+        if kind is smtplib.SMTP:
+            smtp.ehlo()
+            smtp.starttls(context=context)
+            smtp.ehlo()
+        smtp.login(config['SMTP_USER'], config['SMTP_PASSWORD'])
+        smtp.send_message(message)
+
+
+def when(timestamp):
+    if not isinstance(timestamp, (int, float)) or timestamp <= 0:
+        return 'noch kein bestaetigter Lauf'
+    return dt.datetime.fromtimestamp(timestamp).astimezone().strftime('%d.%m.%Y %H:%M %Z')
+
+
+def version_tuple(text):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', text):
+        raise ValueError('Unknown version')
+    return tuple(map(int, text.split('.')))
+
+
+def remote_version():
+    with urllib.request.urlopen(VERSION_URL, timeout=15) as response:
+        return response.read(128).decode('ascii').strip()
+
+
+def update_status(now):
+    cache_path = ROOT / '.mail-updates.json'
+    cached = read_json(cache_path)
+    if 0 <= now - cached.get('checked', 0) < 86400:
+        return cached
+    issues = {}
+    code, text = run(['/usr/local/bin/vwctl', 'update', 'check'], timeout=90)
+    available = [line for line in text.splitlines() if line.startswith('[UPDATE]')]
+    if available:
+        issues['container-updates'] = 'Container-Updates installieren: sudo vwctl update'
+    if code:
+        issues['update-check'] = 'Container-Updatepruefung nicht moeglich; manuell pruefen.'
+    try:
+        current = read_file(ROOT / '.appliance-version').strip()
+    except (OSError, MailError, ValueError):
+        current = 'unbekannt'
+    try:
+        latest = remote_version()
+        if version_tuple(latest) > version_tuple(current):
+            issues['appliance-update'] = ('Appliance-Update verfuegbar (' + latest +
+                                          '); bestehenden curl-Installer erneut ausfuehren.')
+        appliance = f'installiert {current}, verfuegbar {latest}'
+    except (OSError, ValueError):
+        appliance = f'installiert {current}, neue Version nicht ermittelbar'
+        issues['appliance-update-check'] = 'Appliance-Updatepruefung nicht moeglich; manuell pruefen.'
+    value = {'checked': now, 'issues': issues, 'containers': text or 'Pruefung nicht moeglich',
+             'appliance': appliance}
+    write_json(cache_path, value)
+    return value
+
+
+def collect(now):
+    issues, details = {}, []
+    updates = update_status(now)
+    issues.update(updates['issues'])
+    details += ['VERSIONEN UND UPDATES', 'Appliance: ' + updates['appliance']]
+    code, versions = run(['/usr/local/bin/vwctl', 'version'])
+    details += [versions if not code else 'Installierte Komponentenversionen nicht ermittelbar.',
+                updates['containers'], 'Updatepruefung: ' + when(updates['checked']), '']
+    if code:
+        issues['versions'] = 'Installierte Versionen konnten nicht ermittelt werden.'
+    reboot = REBOOT_REQUIRED.exists()
+    details += ['NEUSTART', 'Erforderlich: ' + ('ja' if reboot else 'kein Systemhinweis vorhanden'), '']
+    if reboot:
+        issues['reboot'] = 'System meldet erforderlichen Neustart; sudo reboot einplanen.'
+    details += ['DIENSTE UND ERREICHBARKEIT']
+    for name in ('vaultwarden', 'caddy'):
+        code, text = run(['docker', 'inspect', '--format', '{{json .State}}', name])
+        try:
+            state = json.loads(text) if not code else {}
+            healthy = state.get('Running') is True and state.get('Health', {}).get('Status', 'healthy') == 'healthy'
+        except ValueError:
+            healthy = False
+        details.append(name + ': ' + ('laeuft' if healthy else 'ausgefallen / Status unbekannt'))
+        if not healthy:
+            issues[name] = name + ' pruefen: vwctl status / vwctl logs ' + name
+    try:
+        access = dict(line.split('=', 1) for line in read_file(ROOT / '.access').splitlines())
+        hostname = access['hostname']
+        if not re.fullmatch(r'[a-z0-9][a-z0-9.-]+', hostname):
+            raise ValueError('Invalid hostname')
+        code, _ = run(['curl', '--fail', '--silent', '--show-error', '--noproxy', '*',
+                       '--max-time', '15', '--cacert', str(ROOT / 'certs/caddy-root-ca.crt'),
+                       '--connect-to', hostname + ':443:127.0.0.1:443',
+                       'https://' + hostname + '/alive'])
+    except (OSError, ValueError, KeyError, MailError):
+        code = 1
+    details += ['Lokaler HTTPS-Test mit CA-Pruefung: ' + ('OK' if not code else 'FEHLER'),
+                'Externe LAN-/VPN-Erreichbarkeit wird dadurch nicht bestaetigt.', '', 'SPEICHER']
+    if code:
+        issues['https'] = 'Vaultwarden-HTTPS-Endpunkt /alive nicht erreichbar; Dienste und Zertifikate pruefen.'
+    for path in dict.fromkeys([Path('/'), ROOT]):
+        disk = shutil.disk_usage(path)
+        percent = round((disk.total - disk.free) / disk.total * 100, 1)
+        details.append(f'{path}: {percent}% belegt, {disk.free / 2**30:.1f} GiB frei')
+        if percent >= 90 or disk.free < 2**30:
+            issues['space-' + str(path)] = f'Speicherplatz auf {path} freigeben.'
+    backup = read_json(ROOT / '.mail-backup.json')
+    details += ['', 'LOKALES BACKUP', 'Letzter verifizierter Erfolg: ' + when(backup.get('success')),
+                'Letzter Versuch: ' + when(backup.get('attempt')),
+                'Gesamter Backup-Lauf: ' + str(backup.get('result', 'noch nicht erfasst'))]
+    if not backup.get('success'):
+        issues['backup-untracked'] = 'Noch kein verifizierter lokaler Erfolg seit Mail-Einrichtung erfasst; sudo vwctl backup ausfuehren.'
+    elif now - backup['success'] > 36 * 3600:
+        issues['backup-stale'] = 'Lokales Backup fehlt oder ist aelter als 36 Stunden; sudo vwctl backup ausfuehren.'
+    if backup.get('result') == 'error':
+        issues['backup-error'] = 'Letzter Backup-Lauf meldete Fehler; vwctl backup status pruefen.'
+    usb_issues, usb_details = usb_status()
+    issues.update(usb_issues)
+    details += ['', 'USB-BACKUP'] + usb_details
+    code, timer = run(['systemctl', 'is-active', 'vaultwarden-appliance-backup.timer'])
+    details.append('Taeglicher Backup-Timer: ' + (timer or 'unbekannt'))
+    if code:
+        issues['backup-timer'] = 'Automatischen Backup-Timer pruefen; er ist nicht aktiv.'
+    return issues, details
+
+
+def usb_status():
+    issues, details = {}, []
+    path = ROOT / '.backup-device'
+    if not path.exists() and not path.is_symlink():
+        return {}, ['Kein USB-Backup konfiguriert.']
+    try:
+        state = dict(line.split('=', 1) for line in read_file(path).splitlines())
+        uuid = state['filesystem_uuid']
+        if state.get('filesystem_label') != 'VWBACKUP' or not re.fullmatch(r'[A-Za-z0-9-]+', uuid):
+            raise ValueError('Invalid UUID')
+        matching = [item for item in nodes(inventory()) if item.get('uuid') == uuid]
+        if not matching:
+            issues['usb-missing'] = 'Konfigurierten USB-Backup-Stick anschliessen.'
+            details.append('Stick: NICHT GEFUNDEN')
+        elif len(matching) != 1 or matching[0].get('label') != 'VWBACKUP' or matching[0].get('fstype') != 'exfat':
+            issues['usb-invalid'] = 'USB-Backup-Medium ist uneindeutig oder ungueltig; Zuordnung pruefen.'
+            details.append('Stick: Status ungueltig')
+        elif matching[0].get('ro'):
+            issues['usb-readonly'] = 'USB-Backup-Stick ist schreibgeschuetzt; Medium pruefen.'
+            details.append('Stick: SCHREIBGESCHUETZT')
+        else:
+            details.append('Stick: erkannt (Praesenzpruefung, kein Integritaetstest)')
+            mounts = [m for m in matching[0].get('mountpoints', []) if m]
+            if len(mounts) == 1:
+                disk = shutil.disk_usage(mounts[0])
+                details.append(f'Freier USB-Speicher: {disk.free / 2**30:.1f} GiB')
+                if disk.free < 2**30:
+                    issues['usb-space'] = 'USB-Speicher knapp; Kapazitaet fuer das naechste Backup pruefen.'
+            else:
+                snapshot = read_json(ROOT / '.mail-backup.json')
+                if snapshot.get('usb_uuid') == uuid and isinstance(snapshot.get('usb_free'), int):
+                    free = snapshot['usb_free']
+                    details.append(f'Freier USB-Speicher beim letzten Backup: {free / 2**30:.1f} GiB (' +
+                                   when(snapshot.get('usb_checked')) + ')')
+                    if free < 2**30:
+                        issues['usb-space'] = 'USB-Speicher beim letzten Backup knapp; Kapazitaet pruefen.'
+                else:
+                    details.append('Freier USB-Speicher: nicht ermittelt (Stick wird hier nicht gemountet).')
+        status_path = ROOT / '.usb-backup-status'
+        if status_path.exists():
+            record = dict(line.split('=', 1) for line in read_file(status_path).splitlines() if '=' in line)
+            if record.get('uuid') != uuid:
+                raise ValueError('Wrong UUID')
+            success = int(record.get('success', '0'))
+            details.append('Letzter verifizierter USB-Erfolg: ' + when(success))
+            details.append('Letzter USB-Versuch: ' + record.get('state', 'unbekannt') +
+                           ' / ' + record.get('reason', 'unbekannt'))
+            if not success or time.time() - success > 36 * 3600:
+                issues['usb-stale'] = 'USB-Backup fehlt oder ist aelter als 36 Stunden; Backup pruefen.'
+            if record.get('state') in ('error', 'unreadable', 'read_only'):
+                reason = record.get('reason', 'unbekannt')
+                issues['usb-backup'] = ('USB-Backup fehlgeschlagen (' + reason +
+                                        '); Medium/Verbindung pruefen, bei wiederholten Medienfehlern Stick ersetzen.')
+        else:
+            issues['usb-stale'] = 'Noch kein verifiziertes USB-Backup erfasst.'
+            details.append('Letzter verifizierter USB-Erfolg: unbekannt')
+    except (OSError, ValueError, KeyError, MailError):
+        issues['usb-check'] = 'USB-Status konnte nicht sicher ermittelt werden; vwctl usb status pruefen.'
+        details.append('USB-Status: UNBEKANNT')
+    return issues, details
+
+
+def render(issues, details, heading='Statusbericht'):
+    now = dt.datetime.now().astimezone().strftime('%d.%m.%Y %H:%M %Z')
+    lines = [f'Vaultwarden Appliance – {heading}', socket.gethostname() + ' – ' + now, '']
+    if issues:
+        lines += ['AKTION ERFORDERLICH'] + ['- ' + value for value in issues.values()]
+    else:
+        lines += ['Alles in Ordnung – keine Aktion noetig.']
+    return '\n'.join(lines + ['', *details, '', 'Momentaufnahme, keine Verfuegbarkeitsstatistik.']) + '\n'
+
+
+def backup_result(result, local_verified, usb_free=None, usb_uuid=None):
+    path = ROOT / '.mail-backup.json'
+    record = read_json(path)
+    record.update(attempt=int(time.time()), result='ok' if result == 0 else 'error')
+    if local_verified:
+        record['success'] = record['attempt']
+    if usb_free is not None and usb_free >= 0 and usb_uuid and re.fullmatch(r'[A-Za-z0-9-]+', usb_uuid):
+        record.update(usb_free=usb_free, usb_uuid=usb_uuid, usb_checked=record['attempt'])
+    write_json(path, record)
+
+
+def deliver(config, mode, issues, details):
+    """Commit notification state only after SMTP accepted the message."""
+    path = ROOT / '.mail-state.json'
+    state = read_json(path)
+    previous = state.get('issues', {})
+    if not isinstance(previous, dict):
+        previous = {}
+    # An unavailable check is not evidence that a previous problem cleared.
+    # Keep its last known actionable state until that component is checked again.
+    issues = dict(issues)
+    uncertain = set()
+    if 'update-check' in issues:
+        uncertain.add('container-updates')
+    if 'appliance-update-check' in issues:
+        uncertain.add('appliance-update')
+    if 'usb-check' in issues:
+        uncertain.update(key for key in previous if key.startswith('usb-'))
+    if 'backup-untracked' in issues:
+        uncertain.update(('backup-error', 'backup-stale'))
+    for key in uncertain:
+        if key in previous and key not in issues:
+            issues[key] = previous[key]
+    if mode == 'check':
+        if config['MAIL_ALERTS'] != 'yes':
+            return
+        # Compare stable IDs, not times, disk counts, version strings or prose.
+        added = set(issues) - set(previous)
+        resolved = set(previous) - set(issues)
+        if not added and not resolved:
+            return
+        changes = ['NEUE PROBLEME'] + ['- ' + issues[key] for key in sorted(added)] if added else []
+        if resolved:
+            changes += ['', 'BEHOBEN'] + ['- ' + previous[key] for key in sorted(resolved)]
+        subject = 'Alarm' if added else 'Entwarnung'
+        send(config, f'[{socket.gethostname()}] Vaultwarden {subject}',
+             render(issues, changes + [''] + details, subject))
+        state['issues'] = issues
+    elif mode == 'monthly':
+        if config['MAIL_MONTHLY_REPORT'] != 'yes':
+            return
+        month = dt.datetime.now().strftime('%Y-%m')
+        if state.get('month') == month:
+            return
+        send(config, f'[{socket.gethostname()}] Vaultwarden Monatsbericht', render(issues, details, 'Monatsbericht'))
+        state['month'] = month
+    else:
+        send(config, f'[{socket.gethostname()}] Vaultwarden Testmail', render(issues, details, 'Testmail'))
+    write_json(path, state)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Vaultwarden Appliance optional mail')
+    parser.add_argument('command', choices=['install', 'status', 'test', 'check', 'monthly', 'preview', 'backup-result'])
+    parser.add_argument('result', nargs='?', type=int)
+    parser.add_argument('verified', nargs='?', type=int, choices=[0, 1])
+    parser.add_argument('--usb-free', type=int)
+    parser.add_argument('--usb-uuid')
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        raise MailError('Bitte mit sudo ausfuehren.')
+    marker = ROOT / '.vaultwarden-appliance'
+    if not marker.is_file() or marker.is_symlink():
+        raise MailError('Keine gueltige Appliance-Installation gefunden.')
+    # Backup metadata uses its own lock so slow SMTP/update queries cannot block backups.
+    lock_name = '.mail-backup.lock' if args.command == 'backup-result' else '.mail.lock'
+    fd = os.open(ROOT / lock_name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, 'w') as lock:
+        meta = os.fstat(lock.fileno())
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o077:
+            raise MailError('Unsichere Mail-Sperrdatei.')
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if args.command == 'install':
+            install_config()
+            return
+        if args.command == 'backup-result':
+            if args.result is None or args.verified is None:
+                raise MailError('backup-result benoetigt Ergebnis und Verifikationsstatus.')
+            backup_result(args.result, args.verified, args.usb_free, args.usb_uuid)
+            return
+        if args.command == 'preview':
+            print(render(*collect(time.time())), end='')
+            return
+        try:
+            config = parse_config(read_file(ROOT / CONFIG_NAME, private=True))
+        except (MailError, OSError, ValueError):
+            if args.command in ('check', 'monthly', 'status'):
+                print('E-Mail deaktiviert: keine vollstaendige, sichere Konfiguration.')
+                return
+            raise MailError('Keine vollstaendige, sichere Mail-Konfiguration.') from None
+        if args.command == 'status':
+            print('SMTP-Konfiguration vorhanden (Versand nicht getestet).')
+            print('Alarme: ' + config['MAIL_ALERTS'])
+            print('Monatsbericht: ' + config['MAIL_MONTHLY_REPORT'])
+            return
+        if (args.command == 'check' and config['MAIL_ALERTS'] != 'yes' or
+                args.command == 'monthly' and config['MAIL_MONTHLY_REPORT'] != 'yes'):
+            return
+        issues, details = collect(time.time())
+        deliver(config, args.command, issues, details)
+
+
+if __name__ == '__main__':
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        main()
+    except (MailError, OSError, ValueError, smtplib.SMTPException):
+        # Do not expose server responses, credentials, message contents or tracebacks.
+        print('E-Mail-Aktion fehlgeschlagen; Konfiguration, Verbindung und SMTP-Zugang pruefen.', file=sys.stderr)
+        sys.exit(1)

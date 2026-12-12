@@ -1,0 +1,11 @@
+# Vaultwarden Appliance optional mail
+[Unit]
+Description=Vaultwarden Appliance monthly report on the first day at 09:00
+
+[Timer]
+OnCalendar=*-*-01 09:00:00
+Persistent=true
+Unit=vaultwarden-appliance-mail-monthly.service
+
+[Install]
+WantedBy=timers.target

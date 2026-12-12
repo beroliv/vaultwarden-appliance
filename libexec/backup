@@ -47,6 +47,8 @@ readonly BACKUP_ARCHIVE_PATTERN='^vaultwarden-appliance-[0-9]{8}-[0-9]{6}(-[0-9]
 readonly BACKUP_TIMER_SERVICE="vaultwarden-appliance-backup.service"
 readonly BACKUP_TIMER_UNIT="vaultwarden-appliance-backup.timer"
 
+BACKUP_LOCAL_VERIFIED=0
+BACKUP_USB_FREE_BYTES=""
 BACKUP_TOPOLOGY=""
 BACKUP_SYSTEM_MOUNTS=""
 BACKUP_PROTECTED_DISKS=""
@@ -86,6 +88,7 @@ backup_remove_work_directory() {
 backup_cleanup() {
     local original_status=$1
     local final_status=${original_status}
+    local -a mail_usb_args=()
 
     trap - EXIT INT TERM
     if [[ -n "${BACKUP_ACTIVE_MOUNTPOINT}" ]]; then
@@ -125,6 +128,17 @@ backup_cleanup() {
     fi
     if (( BACKUP_USB_STATUS_PENDING == 1 )); then
         backup_usb_report error interrupted || final_status=1
+    fi
+    # Record verified outcome locally, without SMTP/network access. Optional mail
+    # must never delay or change the backup result (including cleanup failures).
+    if [[ -f /usr/local/libexec/vaultwarden-appliance-mail &&
+          ! -L /usr/local/libexec/vaultwarden-appliance-mail &&
+          -x /usr/local/libexec/vaultwarden-appliance-mail ]]; then
+        if [[ "${BACKUP_USB_FREE_BYTES}" =~ ^[0-9]+$ && -n "${BACKUP_UUID}" ]]; then
+            mail_usb_args=(--usb-free "${BACKUP_USB_FREE_BYTES}" --usb-uuid "${BACKUP_UUID}")
+        fi
+        timeout 5 /usr/local/libexec/vaultwarden-appliance-mail backup-result \
+            "${final_status}" "${BACKUP_LOCAL_VERIFIED}" "${mail_usb_args[@]}" >/dev/null 2>&1 || true
     fi
     exit "${final_status}"
 }
@@ -971,6 +985,7 @@ backup_replicate_usb() {
         backup_usb_report unreadable mount || true
         return 1
     fi
+    BACKUP_USB_FREE_BYTES=$(backup_available_bytes "${BACKUP_ACTIVE_MOUNTPOINT}" 2>/dev/null) || BACKUP_USB_FREE_BYTES=""
     usb_directory="${BACKUP_ACTIVE_MOUNTPOINT}/backups"
     if backup_copy_generation_to_usb "${local_archive}" "${usb_directory}"; then
         backup_ok "Verified local generation replicated to USB"
@@ -1001,6 +1016,7 @@ backup_replicate_usb() {
         backup_finish_mount || backup_error "Unable to unmount backup filesystem after retention failure."
         return 1
     fi
+    BACKUP_USB_FREE_BYTES=$(backup_available_bytes "${BACKUP_ACTIVE_MOUNTPOINT}" 2>/dev/null) || BACKUP_USB_FREE_BYTES=""
     backup_ok "USB retention kept the newest ${USB_RETENTION_GENERATIONS} valid generations"
     backup_finish_mount || {
         backup_error "USB copy succeeded, but the appliance could not unmount its temporary mount."
@@ -1194,6 +1210,7 @@ backup_main() {
     archive_size=$(stat -c '%s' "${archive}") || backup_die "Unable to read local archive size."
     checksum_hash=$(awk 'NR == 1 {print $1}' "${archive}.sha256") || \
         backup_die "Unable to read local checksum."
+    BACKUP_LOCAL_VERIFIED=1
     backup_ok "Local backup generation installed and verified"
     if backup_apply_retention "${LOCAL_BACKUP_DIR}" "${LOCAL_RETENTION_GENERATIONS}" \
         "${archive}" "${BACKUP_WORK_DIR}"; then

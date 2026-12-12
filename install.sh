@@ -9,7 +9,7 @@ readonly SCRIPT_DIR
 readonly LIB_SOURCE_DIR="${SCRIPT_DIR}/lib"
 readonly LIB_TARGET_DIR="/usr/local/lib/vaultwarden-appliance"
 
-for library in common network docker caddy mdns storage usb-status motd; do
+for library in common network docker caddy mdns storage usb-status motd mail; do
     library_path="${LIB_SOURCE_DIR}/${library}.sh"
     if [[ ! -f "${library_path}" || -L "${library_path}" ]]; then
         printf '[FAIL] Required installer library is missing or unsafe: %s\n' "${library_path}" >&2
@@ -1795,7 +1795,7 @@ install_vwctl() {
         return 1
     fi
     install -d -m 0755 "${LIB_TARGET_DIR}"
-    for library in common network docker caddy mdns storage usb-status motd; do
+    for library in common network docker caddy mdns storage usb-status motd mail; do
         source_library="${LIB_SOURCE_DIR}/${library}.sh"
         target_library="${LIB_TARGET_DIR}/${library}.sh"
         if [[ ! -f "${source_library}" || -L "${source_library}" ]]; then
@@ -2033,6 +2033,7 @@ main() {
     reconcile_backup_state_permissions
     install_usb_status
     install_backup_automation
+    install_mail_notifications
 
     print_completion_summary
 }

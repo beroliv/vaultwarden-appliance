@@ -1,0 +1,11 @@
+# Vaultwarden Appliance optional mail
+[Unit]
+Description=Check Vaultwarden Appliance for required actions every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Unit=vaultwarden-appliance-mail-check.service
+
+[Install]
+WantedBy=timers.target

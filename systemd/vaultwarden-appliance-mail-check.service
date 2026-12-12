@@ -1,0 +1,11 @@
+# Vaultwarden Appliance optional mail
+[Unit]
+Description=Vaultwarden Appliance email alerts for required actions
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vaultwarden-appliance-mail check
+TimeoutStartSec=240
+UMask=0077

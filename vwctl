@@ -102,6 +102,7 @@ Usage:
   vwctl
   vwctl help
   vwctl status
+  sudo vwctl mail status|preview|test
   vwctl logs [vaultwarden|caddy]
   sudo vwctl start
   sudo vwctl stop
@@ -2048,6 +2049,9 @@ interactive_menu() {
         printf '14) Certificate\n'
         printf '15) Version\n'
         printf '16) Clean up Docker images\n'
+        printf '17) Email status\n'
+        printf '18) Preview email report\n'
+        printf '19) Send test email\n'
         printf '0) Exit\n\n'
         menu_read_selection || return 0
         case "${MENU_SELECTION}" in
@@ -2067,6 +2071,9 @@ interactive_menu() {
             14) menu_certificate || return 0 ;;
             15) menu_run_command command_version || return 0 ;;
             16) menu_run_root_command cleanup || return 0 ;;
+            17) menu_run_root_command mail status || return 0 ;;
+            18) menu_run_root_command mail preview || return 0 ;;
+            19) menu_run_root_command mail test || return 0 ;;
             0) return 0 ;;
             *) printf 'Invalid selection.\n' ;;
         esac
@@ -2145,6 +2152,15 @@ main() {
         usb)
             (( $# == 2 )) || die "Usage: vwctl usb status | sudo vwctl usb adopt | sudo vwctl usb setup"
             command_usb "${2}"
+            ;;
+        mail)
+            (( $# == 2 )) || die "Usage: sudo vwctl mail status|preview|test"
+            case "$2" in status|preview|test) ;; *) die "Usage: sudo vwctl mail status|preview|test" ;; esac
+            require_root "mail"
+            require_appliance
+            local mail_helper=/usr/local/libexec/vaultwarden-appliance-mail
+            [[ -f "${mail_helper}" && ! -L "${mail_helper}" && -x "${mail_helper}" ]] || die "Optional email helper is not installed; rerun the installer."
+            "${mail_helper}" "$2"
             ;;
         backup)
             if (( $# == 1 )); then
