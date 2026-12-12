@@ -52,7 +52,7 @@ SUCCESS_TIME=${NOW}
 TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
 [[ $(wc -l <"${TEST_DIR}/colored") == 4 ]]
 grep -Fq $'\033[1;31mUSB Backup\033[0m' "${TEST_DIR}/colored"
-grep -Fq $'\033[33mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
+grep -Fq $'\033[32mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
 grep -q 'Last backup:' "${TEST_DIR}/colored"
 printf 'PASS: English compact block has four lines and distinguishes detection from backup success\n'
 NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
@@ -79,7 +79,7 @@ grep -q 'USB STICK NOT FOUND' "${TEST_DIR}/plain"
 printf 'PASS: last-seen boot history survives an absent-stick boot\n'
 LIVE=detected
 TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
-grep -Fq $'\033[33mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
+grep -Fq $'\033[32mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
 grep -Fq $'\033[1;31mlast attempt: FAILED\033[0m' "${TEST_DIR}/colored"
 [[ $(wc -l <"${TEST_DIR}/colored") == 4 ]]
 printf 'PASS: Nova reconnection shows live detection separately from retained failed backup attempt\n'

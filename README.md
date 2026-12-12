@@ -373,7 +373,7 @@ Each compact display performs a short read-only `lsblk` metadata query for the
 configured UUID, filesystem/label and write protection, with a two-second timeout
 and a one-second kill grace. No mount, repair, device write or full surface scan
 is performed. Query errors/timeouts show `USB STATUS UNKNOWN`, not an assumed
-missing or healthy device. Detection is yellow, not proof of working storage.
+missing or healthy device. Detection is green; it confirms presence, not full storage integrity.
 The `Status` line always describes current USB detection. An earlier backup
 failure stays red as `last attempt: FAILED` on the `Last backup` line, alongside
 the last successful backup time. Reconnecting cannot clear that failure; only a

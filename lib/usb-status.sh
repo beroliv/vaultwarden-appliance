@@ -309,7 +309,7 @@ usb_status_render_compact() {
         case "$live" in detected|read_only|unreadable) last_seen=$now ;; esac
     fi
     printf '%sUSB Backup%s\n' "$red" "$reset"
-    case "$status" in detected|unchecked|checking|not_configured) color=$yellow ;; *) color=$red ;; esac
+    case "$status" in detected) color=$green ;; unchecked|checking|not_configured) color=$yellow ;; *) color=$red ;; esac
     printf '  Status:      %s%s%s' "$color" "$(usb_status_alert_text "$status" "$status_reason")" "$reset"
     if (( status_time > 0 )); then printf ' %s| %s%s' "$dim" "$(date -d "@$status_time" '+%d.%m. %H:%M')" "$reset"; fi
     printf '\n  Last seen:   %s' "$dim"
