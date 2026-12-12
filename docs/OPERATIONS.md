@@ -777,7 +777,8 @@ completion or interruption; a failed unmount preserves staging for recovery.
 Email is an optional appliance module, installed by the same installer and curl
 bootstrap. It uses the existing recovery-stick convention: a **USB disk** labeled
 `INFRA-RECOVERY` (also accepts the earlier `NOVA-RECOVERY` label), with settings at
-`secrets/vaultwarden-mail.conf`. This recovery medium is distinct from the
+`secrets/vaultwarden-mail.conf`. See the [full stick layout](RECOVERY-STICK.md)
+and [example directory](../examples/recovery-stick/). This recovery medium is distinct from the
 `VWBACKUP` backup filesystem. No new download, import command or interactive mail
 question is required.
 

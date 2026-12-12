@@ -53,7 +53,8 @@ Store your SMTP credentials on the recovery stick at:
 secrets/vaultwarden-mail.conf
 ```
 
-A [template](examples/vaultwarden-mail.conf) with GMX defaults is included.
+A [complete example layout](examples/recovery-stick/) with an unfilled GMX mail
+template is included. See [recovery-stick structure](docs/RECOVERY-STICK.md).
 The stick must be labeled `INFRA-RECOVERY` or the earlier `NOVA-RECOVERY`.
 
 - **Stick with complete settings:** the installer imports them automatically.

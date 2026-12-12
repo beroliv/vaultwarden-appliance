@@ -1,0 +1,3 @@
+# Empty placeholder for infrastructure SSH public keys.
+# vaultwarden-appliance does not read or manage this file.
+# Keep existing authorized keys. Never put a private SSH key in this file.

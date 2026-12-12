@@ -54,7 +54,9 @@ Die SMTP-Zugangsdaten liegen auf dem Recovery-Stick unter:
 secrets/vaultwarden-mail.conf
 ```
 
-Eine [Vorlage](examples/vaultwarden-mail.conf) mit GMX-Vorgaben liegt im Projekt.
+Ein [vollständiges Verzeichnisgerüst](examples/recovery-stick/) mit leerer
+GMX-Mailvorlage liegt im Projekt. Die [Stick-Struktur](docs/RECOVERY-STICK.md)
+ist separat beschrieben.
 Der Stick trägt das Label `INFRA-RECOVERY` oder das frühere `NOVA-RECOVERY`.
 
 - **Stick mit vollständigen Daten:** Der Installer übernimmt die Werte automatisch.
