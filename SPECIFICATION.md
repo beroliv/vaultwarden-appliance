@@ -14,7 +14,7 @@ local removal.
 Restore is implemented for the appliance's schema-1 backup format and validated
 through a real appliance-backup restore on the Atlas reference Raspberry Pi. A
 complete disaster-recovery exercise starting from a freshly flashed SD card
-remains pending and MUST NOT be claimed as validated for release 1.0.0.
+remains pending and MUST NOT be claimed as validated for release 1.1.0.
 
 ## 2. Supported platform
 
@@ -1096,12 +1096,17 @@ and backup history, missing/read-only/unsafe media, backup failures and signals,
 bounded read-only detection without mounts/writes, fresh install/rerun/refused foreign files and
 owned-file removal (`tests/usb-status.sh`, `tests/usb-backup-status.sh`, and
 `tests/usb-status-lifecycle.sh`). Hardware/systemd/PAM operations use fixtures;
-actual boot/login/USB fault validation on Nova remains pending. The installer
+user-supplied Nova diagnostics confirm matching configured/device UUID and a
+current last-seen observation with the stick inserted. Complete boot/login and
+hardware-fault validation on Nova remains pending. The installer
 integration/migration checks (`tests/usb-motd-integration.sh`) additionally cover
 preserved live display content, backups, idempotent updates/removal, standalone
 fallback, independently installed blocks, syntax errors and modified fragments.
-The current
-implementation does not bump the released version or modify its existing tag.
+Release 1.1.0 publishes the USB status functionality. Compact-display checks
+(`tests/usb-motd-compact.sh`) include real `lsblk` option compatibility, absent
+UUID detection, green detected presence, red missing/unknown states and retained
+backup failures independent of current presence. The existing 1.0.0 tag remains
+unchanged.
 
 Manual Docker image cleanup has offline checks (`bash tests/cleanup.sh`)
 covering inventory/cancel, native image-only prune, preservation of stopped

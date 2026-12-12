@@ -4,13 +4,17 @@ A LAN-only Vaultwarden appliance for Debian and Raspberry Pi OS using Docker,
 Caddy HTTPS, optional mDNS or existing local DNS, simple `vwctl` management,
 verified local-first backups, and an appliance-format restore workflow.
 
-Version 1.0.0 adds **Clean up Docker images** to the management menu. It shows
-Docker's inventory and, after confirmation, removes unused images with native
-Docker image prune. All running and stopped containers and their referenced
-images remain, along with volumes, networks, build cache and bind-mounted data.
-It also fixes update detection with Docker's containerd image store and ARM64
-metadata without an explicit variant. Update checks display the installed
-Vaultwarden and Caddy versions next to their status.
+Version 1.1.0 adds **USB backup status in the login MOTD**. A compact English
+block above Docker shows current stick detection, last seen time and the last
+successful USB backup. Detected sticks are green; missing or uncertain states
+are red. Previous backup failures remain visible separately from current device
+presence. Read-only detection runs at boot and MOTD display; existing backups
+record their verified USB-copy result. The normal installer update integrates
+the block into a supported existing infra MOTD without a separate infra checkout.
+No periodic polling, mail setup or additional runtime dependencies are required.
+
+Version 1.0.0 introduced image-only Docker cleanup, corrected containerd/ARM64
+image-update detection and added installed Vaultwarden/Caddy version display.
 
 The public Root CA download at
 `https://<configured-hostname>/ca.crt` works for both fresh installations and
