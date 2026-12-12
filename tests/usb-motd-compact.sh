@@ -79,14 +79,28 @@ grep -q 'USB STICK NOT FOUND' "${TEST_DIR}/plain"
 printf 'PASS: last-seen boot history survives an absent-stick boot\n'
 LIVE=detected
 TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
-grep -Fq $'\033[1;31mUSB BACKUP FAILED' "${TEST_DIR}/colored"
-printf 'PASS: reconnection alone cannot clear an earlier USB backup failure\n'
+grep -Fq $'\033[33mUSB STICK DETECTED\033[0m' "${TEST_DIR}/colored"
+grep -Fq $'\033[1;31mlast attempt: FAILED\033[0m' "${TEST_DIR}/colored"
+[[ $(wc -l <"${TEST_DIR}/colored") == 4 ]]
+printf 'PASS: Nova reconnection shows live detection separately from retained failed backup attempt\n'
 for LIVE in read_only unreadable ambiguous unknown; do
     TERM=xterm NO_COLOR='' usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/colored"
     grep -Fq $'\033[1;31mUSB ' "${TEST_DIR}/colored"
     ! grep -q 'USB STICK DETECTED' "${TEST_DIR}/colored"
 done
 printf 'PASS: failed/uncertain live checks are visibly red, without reporting detected\n'
+# A completed successful backup clears the historical failure, not presence.
+LIVE=detected
+usb_status_write "${BACKUP}" ABCD-1234 checking checking
+NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
+grep -q 'USB STICK DETECTED' "${TEST_DIR}/plain"
+grep -q 'last attempt: INCOMPLETE' "${TEST_DIR}/plain"
+usb_status_write "${BACKUP}" ABCD-1234 ok none
+NO_COLOR=1 usb_status_render_compact "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/plain"
+grep -q 'USB STICK DETECTED' "${TEST_DIR}/plain"
+! grep -q 'last attempt:' "${TEST_DIR}/plain"
+grep -q "Last backup: $(date -d "@${NOW}" '+%d.%m. %H:%M')" "${TEST_DIR}/plain"
+printf 'PASS: incomplete backup stays separate; verified success clears the old failure\n'
 # Display queries must never mount/write USB or change cached history.
 sha256sum "${CONFIG}" "${BOOT}" "${BACKUP}" >"${TEST_DIR}/before"
 mount() { exit 88; }; fsck() { exit 88; }; dd() { exit 88; }; usb_status_write() { exit 88; }

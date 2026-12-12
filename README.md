@@ -374,8 +374,10 @@ configured UUID, filesystem/label and write protection, with a two-second timeou
 and a one-second kill grace. No mount, repair, device write or full surface scan
 is performed. Query errors/timeouts show `USB STATUS UNKNOWN`, not an assumed
 missing or healthy device. Detection is yellow, not proof of working storage.
-An earlier USB backup failure remains red when the stick is detected again;
-only a successful USB backup clears that failure. Verified backup timestamps are
+The `Status` line always describes current USB detection. An earlier backup
+failure stays red as `last attempt: FAILED` on the `Last backup` line, alongside
+the last successful backup time. Reconnecting cannot clear that failure; only a
+successful USB backup does. Verified backup timestamps are
 green; prior success remains historical when a later failure occurs.
 
 When a supported infra MOTD generator is present, the appliance installer places

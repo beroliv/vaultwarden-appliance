@@ -276,7 +276,7 @@ usb_status_alert_text() {
 usb_status_render_compact() {
     local config=$1 boot_file=$2 backup_file=$3
     local config_state uuid record record_uuid state reason checked success boot_id now live
-    local status=unchecked status_reason=none status_time=0 last_seen=0 last_backup=0 backup_state=unchecked backup_reason=none backup_time=0
+    local status=unchecked status_reason=none status_time=0 last_seen=0 last_backup=0 backup_state=unchecked
     local red=$'\033[1;31m' green=$'\033[32m' yellow=$'\033[33m' dim=$'\033[2m' reset=$'\033[0m' color
     if [[ -n "${NO_COLOR:-}" || "${TERM:-}" == dumb ]]; then red=""; green=""; yellow=""; dim=""; reset=""; fi
     now=$(date +%s)
@@ -299,7 +299,7 @@ usb_status_render_compact() {
         if record=$(usb_status_read "$backup_file"); then
             IFS='|' read -r record_uuid state reason checked success boot_id <<<"$record"
             if [[ "$record_uuid" == "$uuid" ]] && (( checked <= now )); then
-                backup_state=$state; backup_reason=$reason; backup_time=$checked; last_backup=$success
+                backup_state=$state; last_backup=$success
                 (( success <= last_seen )) || last_seen=$success
             fi
         fi
@@ -307,14 +307,6 @@ usb_status_render_compact() {
         case "$live" in detected|missing|read_only|unreadable|ambiguous|unknown) ;; *) live=unknown ;; esac
         status=$live; status_time=$now
         case "$live" in detected|read_only|unreadable) last_seen=$now ;; esac
-        if [[ "$live" == detected ]]; then
-            # Detection alone never clears a previous verified-backup failure.
-            case "$backup_state" in
-                error|missing|read_only|unreadable)
-                    status=error; status_reason=$backup_reason; status_time=$backup_time ;;
-                checking) status=checking; status_time=$backup_time ;;
-            esac
-        fi
     fi
     printf '%sUSB Backup%s\n' "$red" "$reset"
     case "$status" in detected|unchecked|checking|not_configured) color=$yellow ;; *) color=$red ;; esac
@@ -332,5 +324,14 @@ usb_status_render_compact() {
     [[ "$backup_state" != ok ]] || color=$green
     printf '%s' "$color"
     if (( last_backup > 0 )); then printf '%s' "$(date -d "@$last_backup" '+%d.%m. %H:%M')"; else printf 'unknown'; fi
-    printf '%s\n' "$reset"
+    printf '%s' "$reset"
+    # Keep the last successful timestamp, while exposing the latest attempt
+    # independently of current device presence. Reconnecting is not a backup.
+    case "$backup_state" in
+        error|missing|read_only|unreadable)
+            printf ' | %slast attempt: FAILED%s' "$red" "$reset" ;;
+        checking)
+            printf ' | %slast attempt: INCOMPLETE%s' "$yellow" "$reset" ;;
+    esac
+    printf '\n'
 }

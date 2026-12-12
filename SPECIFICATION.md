@@ -780,8 +780,12 @@ timeout with a one-second kill grace. It MUST NOT mount/unmount media, repair
 filesystems, perform test writes or scan all flash blocks. Missing media is red
 `USB STICK NOT FOUND`; read-only/unreadable/duplicate UUIDs are red as well.
 Query failure/timeout yields red `USB STATUS UNKNOWN`, never assumed absence or
-health. Detection alone is yellow. Reconnection MUST NOT clear an earlier failed
-USB backup; a successful later USB backup is required. Verified last-backup time
+health. The `Status` line MUST describe current detection independently of backup
+history. Detection alone is yellow. A failed backup attempt MUST remain red as
+`last attempt: FAILED` on the `Last backup` line, alongside the last successful
+backup timestamp. An incomplete attempt is yellow `last attempt: INCOMPLETE`.
+Reconnection MUST NOT clear an earlier failed USB backup; a successful later USB
+backup is required. Verified last-backup time
 is green. `Last backup` means only a fully successful USB copy. `Last seen` uses
 a current uniquely identified device, or a saved positive boot/backup timestamp
 explicitly labeled `(saved)` when no current detection is possible. Rendering
